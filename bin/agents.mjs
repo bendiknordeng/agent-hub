@@ -13,6 +13,8 @@ import {
   liveHolderIndex,
   readHubMeta,
   removeHubMeta,
+  saveHubMeta,
+  tmuxName,
   tmuxSessionExists,
 } from "../src/sessions.mjs";
 
@@ -67,7 +69,7 @@ function width(text, n) {
 
 function threadRank(t) {
   if (t.tmux) return 0;
-  if (t.outside || t.status === "active") return 1;
+  if (t.outside || t.bgJob || t.status === "active") return 1;
   return 2;
 }
 
@@ -81,14 +83,15 @@ function threads(providerFilter = null) {
   for (const t of found) {
     const holders = t.id ? holdersFor(t.provider, t.id) : [];
     t.tmux = holders.find((h) => h.tmux)?.tmux ?? null;
-    t.outside = holders.some((h) => !h.tmux);
+    t.outside = holders.some((h) => !h.tmux && !h.bgJob);
+    t.bgJob = holders.find((h) => h.bgJob)?.bgJob ?? null;
   }
   return found.sort((a, b) => threadRank(a) - threadRank(b) || (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
 }
 
 function state(t) {
   if (t.tmux) return paint(GREEN, "● tmux ");
-  if (t.outside) return paint(YELLOW, "● open ");
+  if (t.outside || t.bgJob) return paint(YELLOW, "● open ");
   return paint(DIM, "○ idle ");
 }
 
@@ -210,8 +213,27 @@ function attachTmux(name) {
   process.exit(ran.status ?? 0);
 }
 
+function attachBackgroundInTmux(t) {
+  const name = tmuxName("claude", t.id);
+  if (tmuxSessionExists(name)) attachTmux(name);
+  const wanted = (t.rawCwd || "").replace(/^~/, os.homedir());
+  const cwd = wanted && fs.existsSync(wanted) ? wanted : os.homedir();
+  const createArgs = ["new-session", "-d", "-s", name, "-c", cwd];
+  if (process.env.CLAUDE_CODE_OAUTH_TOKEN) {
+    createArgs.push("-e", `CLAUDE_CODE_OAUTH_TOKEN=${process.env.CLAUDE_CODE_OAUTH_TOKEN}`);
+  }
+  createArgs.push("env", "AGENT_TMUX_INNER=1", "zsh", "-ic", `claude attach '${t.bgJob}'`);
+  const created = spawnSync(TMUX, createArgs, { stdio: "inherit" });
+  if (created.status !== 0) process.exit(created.status ?? 1);
+  const meta = { provider: "claude", cwd, sessionId: t.id };
+  if (t.title) meta.title = t.title;
+  saveHubMeta(name, meta);
+  attachTmux(name);
+}
+
 function open(t) {
   if (t.tmux) attachTmux(t.tmux);
+  if (t.bgJob && t.provider === "claude" && !t.outside) attachBackgroundInTmux(t);
   if (t.outside) {
     console.error("This thread is open in a terminal outside tmux. Close it there first so `a` can open it inside tmux.");
     process.exit(1);

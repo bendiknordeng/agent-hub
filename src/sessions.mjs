@@ -128,7 +128,9 @@ function claudeRegistry() {
   for (const file of files) {
     try {
       const info = JSON.parse(fs.readFileSync(path.join(CLAUDE_SESSIONS, file), "utf8"));
-      if (info.sessionId && alive(info.pid)) byPid.set(info.pid, info.sessionId);
+      if (info.sessionId && alive(info.pid)) {
+        byPid.set(info.pid, { sessionId: info.sessionId, bgJob: info.kind === "bg" ? info.jobId || null : null });
+      }
     } catch {
       continue;
     }
@@ -161,7 +163,8 @@ export function liveHolderIndex() {
     }
     const args = row.command.trim().split(/\s+/).slice(1);
     let held = resumeId(provider, args);
-    if (provider === "claude") held = claude.get(row.pid) ?? held;
+    const registered = provider === "claude" ? claude.get(row.pid) : null;
+    if (registered) held = registered.sessionId;
     if (provider === "codex" && !/^(app-server|exec|review|mcp|queue|archive|delete)\b/.test(args[0] || "")) {
       if (!codexCache.has(row.pid)) codexCache.set(row.pid, codexOpenSession(row.pid));
       held = codexCache.get(row.pid) || held;
@@ -169,7 +172,7 @@ export function liveHolderIndex() {
     if (!held) continue;
     const key = `${provider}:${held}`;
     if (!byKey.has(key)) byKey.set(key, []);
-    byKey.get(key).push({ pid: row.pid, tmux });
+    byKey.get(key).push({ pid: row.pid, tmux, bgJob: tmux ? null : registered?.bgJob ?? null });
   }
 
   for (const [tmuxSession, meta] of Object.entries(readHubMeta())) {
@@ -194,7 +197,9 @@ export function liveHolders(provider, id) {
 }
 
 export function describeHolder(holder) {
-  return holder.tmux ? `tmux session ${holder.tmux}` : `a terminal outside tmux (pid ${holder.pid})`;
+  if (holder.tmux) return `tmux session ${holder.tmux}`;
+  if (holder.bgJob) return `Claude background session ${holder.bgJob} (claude attach ${holder.bgJob})`;
+  return `a terminal outside tmux (pid ${holder.pid})`;
 }
 
 export function readHubMeta() {

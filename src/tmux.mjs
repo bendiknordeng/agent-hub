@@ -1114,7 +1114,9 @@ export function resumeExternalSession({
     });
     return { name: heldInTmux.tmux, reused: true };
   }
-  if (holders.length > 0) {
+  const background = provider === "claude" ? holders.find((h) => h.bgJob) : null;
+  const blocking = holders.filter((h) => !(background && h.bgJob));
+  if (blocking.length > 0) {
     throw new Error(
       `This conversation is already open in ${holders.map(describeHolder).join(", ")}. Close it there first to avoid running two copies of the same session.`,
     );
@@ -1131,12 +1133,14 @@ export function resumeExternalSession({
   const resolvedCwd = cwd ? path.resolve(cwd.replace(/^~/, os.homedir())) : DEFAULT_CWD;
   const startDir = fs.existsSync(resolvedCwd) ? resolvedCwd : os.homedir();
 
-  const cmd = buildAgentCommand({
-    provider,
-    model: nextModel,
-    effort: nextEffort,
-    sessionId: safeId,
-  });
+  const cmd = background
+    ? `${CLAUDE_BIN} attach ${sanitizeArg(background.bgJob)}`
+    : buildAgentCommand({
+        provider,
+        model: nextModel,
+        effort: nextEffort,
+        sessionId: safeId,
+      });
   if (!cmd) {
     throw new Error(`Unknown provider: ${provider}`);
   }
