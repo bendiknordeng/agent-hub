@@ -90,3 +90,55 @@ z() {
 cr() { a cr "$@"; }
 xr() { a xr "$@"; }
 zr() { a zr "$@"; }
+
+# Open every running agent session in its own Ghostty tab. Sessions that already have a
+# tab are skipped, so it is safe to run again.
+faner() {
+  local tmux_bin=${commands[tmux]:-/opt/homebrew/bin/tmux}
+  local ghostty_pid
+  ghostty_pid=$(pgrep -x ghostty | head -1)
+  if [[ -z $ghostty_pid ]]; then
+    print -u2 "faner: Ghostty kjører ikke."
+    return 1
+  fi
+
+  local -A parent shown
+  local pid ppid name
+  while read -r pid ppid; do parent[$pid]=$ppid; done < <(ps -Ao pid=,ppid=)
+  while read -r pid name; do
+    while [[ -n $pid && $pid -gt 1 ]]; do
+      if [[ $pid == $ghostty_pid ]]; then
+        shown[$name]=1
+        break
+      fi
+      pid=${parent[$pid]}
+    done
+  done < <("$tmux_bin" list-clients -F '#{client_pid} #{session_name}' 2>/dev/null)
+
+  local -a missing
+  while read -r name; do
+    [[ $name == (claude|codex|agy)-* && -z ${shown[$name]} ]] && missing+=("$name")
+  done < <("$tmux_bin" list-sessions -F '#{session_name}' 2>/dev/null)
+
+  if (( ! ${#missing} )); then
+    print "Alle aktive tråder har allerede en fane."
+    return 0
+  fi
+
+  osascript - "$tmux_bin" "${missing[@]}" >/dev/null <<'APPLESCRIPT' || return 1
+on run argv
+  set tmuxPath to item 1 of argv
+  tell application "Ghostty"
+    set targetWindow to front window
+    set startTab to selected tab of targetWindow
+    repeat with sessionName in rest of argv
+      set config to new surface configuration
+      set command of config to tmuxPath & " attach-session -t =" & sessionName
+      new tab in targetWindow with configuration config
+    end repeat
+    select tab startTab
+  end tell
+end run
+APPLESCRIPT
+  print "Åpnet ${#missing} faner: ${(j:, :)missing}"
+}

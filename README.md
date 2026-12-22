@@ -164,6 +164,7 @@ x [model] [effort]          # New Codex session in tmux    (e.g. `x gpt-5.4 high
 z [model] [effort]          # New Antigravity session      (e.g. `z gemini-4-neon high`)
 
 cr / xr / zr [id|#|--last]  # Resume a Claude / Codex / Antigravity thread inside tmux
+faner                       # Open every running agent session in its own Ghostty tab
 
 a tmux (t)                  # Active tmux sessions with titles and subagents
 a kill [#|id|tmux|.]        # Kill a tmux session (omit arg for interactive picker)
