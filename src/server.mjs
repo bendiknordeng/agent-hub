@@ -45,6 +45,7 @@ import {
   startCompletionWatcher,
   subscriptionCount,
 } from "./push.mjs";
+import { lastMacInputMs } from "./presence.mjs";
 import { refreshSearchIndex, searchThreads } from "./search.mjs";
 import { liveHolders } from "./sessions.mjs";
 import { acknowledgeThreads, readAt } from "./thread-activity.mjs";
@@ -674,6 +675,12 @@ function detectTmuxProvider(session) {
   return "shell";
 }
 
+/** The question the agent has stopped on, or null when it is not asking anything. */
+function paneQuestion(provider, name, paneInfo) {
+  if (!paneInfo.hasInteractivePrompt) return null;
+  return extractInteractivePromptFromPane(provider, name)?.question || "";
+}
+
 function buildUnifiedThreads({ force = false } = {}) {
   const mac = discoverAllMacSessions({ force });
   const tmuxList = listSessions();
@@ -715,6 +722,7 @@ function buildUnifiedThreads({ force = false } = {}) {
     if (!hit && thread.id && thread.provider !== "codex") {
       hit = tmuxByPrefix.get(`${thread.provider}:${String(thread.id).slice(0, 6).toLowerCase()}`) || null;
     }
+    thread.question = null;
     if (hit) {
       matchedTmuxNames.add(hit.name);
       for (const [tName, live] of liveByTmux.entries()) {
@@ -724,6 +732,7 @@ function buildUnifiedThreads({ force = false } = {}) {
       thread.status = "active";
       if (!thread.startedAtMs && hit.createdMs) thread.startedAtMs = hit.createdMs;
       const paneInfo = inspectLivePane(thread.provider, hit.name);
+      thread.question = paneQuestion(thread.provider, hit.name, paneInfo);
       const waiting = paneInfo.queued.length + outboxCount({ provider: thread.provider, sessionId: thread.id, tmuxName: hit.name });
       if (waiting > 0) thread.queuedCount = waiting;
       if (paneInfo.working !== null) {
@@ -782,6 +791,7 @@ function buildUnifiedThreads({ force = false } = {}) {
       startedAtMs: s.createdMs || 0,
       liveState: paneInfo.working ? "busy" : "idle",
       paneWorking: paneInfo.working,
+      question: paneQuestion(resolvedProv, s.name, paneInfo),
       queuedCount: paneInfo.queued.length + outboxCount({ provider: resolvedProv, sessionId: `tmux:${s.name}`, tmuxName: s.name }),
       model: fmtM.model || null,
       effort: fmtM.effort || null,
@@ -811,9 +821,11 @@ function buildUnifiedThreads({ force = false } = {}) {
       thread.working = ["busy", "working", "running"].includes(thread.liveState);
     }
     delete thread.paneWorking;
-    const seenOnMac = thread.status !== "active" || Boolean(tmuxByName.get(thread.tmuxName)?.attached);
-    if (thread.kind === "main" && seenOnMac && thread.readyAtMs && thread.readyAtMs > readAt(thread)) {
-      acknowledgeThreads([{ provider: thread.provider, id: thread.id, readyAtMs: thread.readyAtMs }]);
+    thread.openOnMac = Boolean(tmuxByName.get(thread.tmuxName)?.attached);
+    if (thread.kind === "main" && thread.readyAtMs && thread.readyAtMs > readAt(thread)) {
+      // An open tab only counts as read once the Mac has been used after the answer arrived.
+      const seenOnMac = thread.status !== "active" || (thread.openOnMac && lastMacInputMs() > thread.readyAtMs);
+      if (seenOnMac) acknowledgeThreads([{ provider: thread.provider, id: thread.id, readyAtMs: thread.readyAtMs }]);
     }
     thread.readAtMs = readAt(thread);
     if (thread.status === "active") enrichThread(thread);
@@ -1505,7 +1517,8 @@ server.listen(PORT, "127.0.0.1", () => {
   recordRuntimeState(caffeinatePid);
   console.log(`[${new Date().toISOString()}] agent-hub listening on http://127.0.0.1:${PORT} (pid ${process.pid})`);
   startCompletionWatcher(() =>
-    buildUnifiedThreads().filter((t) => !(t.tmuxName && outboxContinues({ provider: t.provider, sessionId: t.id, tmuxName: t.tmuxName }))),
+    // A question stops the queue, so it is always worth a notification.
+    buildUnifiedThreads().filter((t) => t.question !== null || !(t.tmuxName && outboxContinues({ provider: t.provider, sessionId: t.id, tmuxName: t.tmuxName }))),
   );
   startOutbox(outboxHub);
   refreshSearchIndex();

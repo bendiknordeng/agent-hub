@@ -1,8 +1,13 @@
 import fs from "node:fs";
 import { dataPath, ensureDataDir } from "./paths.mjs";
+import { lastMacInputMs } from "./presence.mjs";
 
 const stateFile = dataPath("thread-activity.json");
 const providers = new Set(["claude", "codex", "agy"]);
+const SETTLE_MS = 12_000;
+// With the thread open on the Mac, wait this long without input there before the phone is notified.
+const AWAY_MS = 60_000;
+const questionSince = new Map();
 
 function loadState() {
   try {
@@ -53,14 +58,36 @@ export function acknowledgeThreads(updates) {
   if (changed) saveState();
 }
 
+function questionIsDue(key, question, now) {
+  if (question === null) {
+    questionSince.delete(key);
+    if (state.asked?.[key] !== undefined) {
+      delete state.asked[key];
+      saveState();
+    }
+    return false;
+  }
+  if (questionSince.get(key)?.question !== question) questionSince.set(key, { question, at: now });
+  return now - questionSince.get(key).at >= SETTLE_MS && state.asked?.[key] !== question;
+}
+
+/** Returns "question", "finished" or null, and records that the thread has been notified. */
 export function takeNotificationFor(thread, now) {
-  if (thread.kind !== "main" || thread.hidden || !thread.readyAtMs) return false;
-  const read = readAt(thread);
-  const age = now - thread.readyAtMs;
-  if (thread.readyAtMs <= read || age < 12_000 || age > 5 * 60_000) return false;
+  if (thread.kind !== "main") return null;
   const key = keyFor(thread);
-  if ((state.notified[key] || 0) > read) return false;
-  state.notified[key] = thread.readyAtMs;
+  const question = thread.question ?? null;
+  const questionDue = questionIsDue(key, question, now);
+  if (thread.hidden) return null;
+
+  const read = readAt(thread);
+  const age = now - (thread.readyAtMs || 0);
+  const finishedDue =
+    question === null && thread.readyAtMs > read && age >= SETTLE_MS && age <= 5 * 60_000 && (state.notified[key] || 0) <= read;
+  if (!questionDue && !finishedDue) return null;
+  if (thread.openOnMac && now - lastMacInputMs() < AWAY_MS) return null;
+
+  if (questionDue) state.asked = { ...state.asked, [key]: question };
+  else state.notified[key] = thread.readyAtMs;
   saveState();
-  return true;
+  return questionDue ? "question" : "finished";
 }

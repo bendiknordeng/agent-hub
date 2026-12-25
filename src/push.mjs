@@ -100,6 +100,11 @@ export async function sendPushToAll({ title, body, tag, url = "/", threadId = ""
   return { sent };
 }
 
+function notificationBody(thread, reason) {
+  if (reason === "question") return `Needs your answer: ${thread.question || "open the thread"}`.slice(0, 180);
+  return String(thread.lastLine || "").replace(/^(?:Claude|Du): /, "").replace(/[*`#]+/g, "").trim().slice(0, 180);
+}
+
 function threadUrl(thread) {
   const params = new URLSearchParams({ open: thread.id, provider: thread.provider });
   return `/?${params}`;
@@ -114,9 +119,11 @@ export function startCompletionWatcher(getMacSessions) {
     try {
       const now = Date.now();
       for (const thread of getMacSessions()) {
-        if (!takeNotificationFor(thread, now)) continue;
+        const reason = takeNotificationFor(thread, now);
+        if (!reason) continue;
         await sendPushToAll({
           title: `${PROVIDER_NAMES[thread.provider] || "Agent Hub"} · ${thread.title}`,
+          body: notificationBody(thread, reason),
           tag: `${thread.provider}:${thread.id}`,
           url: threadUrl(thread),
           threadId: thread.id,

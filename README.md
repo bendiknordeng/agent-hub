@@ -87,7 +87,7 @@ Most workarounds either lock you into a cloud IDE, expose sketchy tunnels to the
 | **Search in Every Thread** | Search titles and messages across all saved Claude, Codex, and Antigravity threads. The text index stays on your Mac in `~/.local/share/agent-hub/search.sqlite`. |
 | **Zero-Duplicate Guard** | Tracks live PIDs across tmux panes and external terminals so you never accidentally open two conflicting processes on the same session ID. |
 | **Private Tailscale HTTPS + QR** | `hub start` binds strictly to `127.0.0.1:4848`, activates `tailscale serve --bg`, starts a power-aware wake lock (`caffeinate -s`), and prints a scannable QR code. |
-| **iOS Home Screen PWA + Push** | Install to your iPhone Home Screen and enable VAPID Web Push notifications to get pinged the moment an agent finishes a turn. |
+| **iOS Home Screen PWA + Push** | Install to your iPhone Home Screen and enable VAPID Web Push notifications to get pinged when an agent finishes a turn or stops to ask you something. A thread open on the Mac still notifies the phone when nobody is using the Mac. |
 | **Interactive Terminal Cockpit (`a`)** | Fuzzy-search every thread across all three agents with `fzf`, live pane/chat previews, one-key session closing (`Ctrl-X`), and shorthand launchers (`c opus high`, `x`, `z`). |
 | **Live Quota Radar** | Check 5-hour and weekly usage limits across Claude, Codex (including banked resets), and Antigravity — both in the mobile UI and via `model-usage` / `a u`. |
 | **Model & Reasoning Switcher** | Switch models or reasoning effort (`low` / `medium` / `high` / `xhigh` / `max`) directly from the mobile header without touching your desk. |
