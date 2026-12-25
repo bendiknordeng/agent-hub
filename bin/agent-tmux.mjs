@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import {
   PROVIDERS,
   TMUX,
+  attachTmuxSession,
   codexOpenSession,
   describeHolder,
   extractModelAndEffort,
@@ -31,13 +32,6 @@ const [command, provider, ...args] = process.argv.slice(2);
 if (!PROVIDERS.includes(provider)) {
   console.error(`agent-tmux: unknown provider ${provider}`);
   process.exit(2);
-}
-
-function attach(name) {
-  const inside = Boolean(process.env.TMUX);
-  const tmuxArgs = inside ? ["switch-client", "-t", name] : ["attach-session", "-t", name];
-  const ran = spawnSync(TMUX, tmuxArgs, { stdio: "inherit" });
-  process.exit(ran.status ?? 0);
 }
 
 function panePid(name) {
@@ -187,7 +181,7 @@ const id = resumeId(provider, args);
 if (id) {
   const holders = liveHolders(provider, id);
   const inTmux = holders.find((h) => h.tmux);
-  if (inTmux) attach(inTmux.tmux);
+  if (inTmux) attachTmuxSession(inTmux.tmux);
   if (holders.length > 0) {
     console.error(
       `This conversation is already open in ${holders.map(describeHolder).join(", ")}. Close it there or continue in that window.`,
@@ -197,7 +191,7 @@ if (id) {
 }
 
 const name = id ? tmuxName(provider, id) : `${provider}-${crypto.randomBytes(3).toString("hex")}`;
-if (tmuxSessionExists(name)) attach(name);
+if (tmuxSessionExists(name)) attachTmuxSession(name);
 
 const cwd = process.cwd();
 const startedAtMs = Date.now();
@@ -228,4 +222,4 @@ if (!id) {
   );
   linker.unref();
 }
-attach(name);
+attachTmuxSession(name);

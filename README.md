@@ -84,6 +84,7 @@ Most workarounds either lock you into a cloud IDE, expose sketchy tunnels to the
 | :--- | :--- |
 | **Unified Multi-Agent Discovery** | Automatically discovers active and historical threads from **Claude Code** (`~/.claude`), **OpenAI Codex** (`~/.codex`), and **Antigravity** (`~/.gemini/antigravity-cli`), including nested subagents and background tasks. |
 | **Chat View + Raw Terminal** | Read clean markdown bubbles with collapsible tool-call steps — or tap the terminal icon to stream the live ANSI `tmux` pane with quick-key chips (`Enter`, `Esc`, `Ctrl+C`, `↑/↓`, `Tab`, `y/n`). |
+| **Search in Every Thread** | Search titles and messages across all saved Claude, Codex, and Antigravity threads. The text index stays on your Mac in `~/.local/share/agent-hub/search.sqlite`. |
 | **Zero-Duplicate Guard** | Tracks live PIDs across tmux panes and external terminals so you never accidentally open two conflicting processes on the same session ID. |
 | **Private Tailscale HTTPS + QR** | `hub start` binds strictly to `127.0.0.1:4848`, activates `tailscale serve --bg`, starts a power-aware wake lock (`caffeinate -s`), and prints a scannable QR code. |
 | **iOS Home Screen PWA + Push** | Install to your iPhone Home Screen and enable VAPID Web Push notifications to get pinged the moment an agent finishes a turn. |

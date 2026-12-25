@@ -1,8 +1,9 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { successorSessionId } from "./handoff.mjs";
 import { TMUX_BIN, dataPath, ensureDataDir } from "./paths.mjs";
 
 export const TMUX = TMUX_BIN;
@@ -129,7 +130,7 @@ function claudeRegistry() {
     try {
       const info = JSON.parse(fs.readFileSync(path.join(CLAUDE_SESSIONS, file), "utf8"));
       if (info.sessionId && alive(info.pid)) {
-        byPid.set(info.pid, { sessionId: info.sessionId, bgJob: info.kind === "bg" ? info.jobId || null : null });
+        byPid.set(info.pid, { sessionId: successorSessionId(info) || info.sessionId, bgJob: info.kind === "bg" ? info.jobId || null : null });
       }
     } catch {
       continue;
@@ -230,6 +231,38 @@ export function removeHubMeta(name) {
 
 export function tmuxSessionExists(name) {
   return run(TMUX, ["list-sessions", "-F", "#{session_name}"]).split("\n").includes(name);
+}
+
+function terminalOpen() {
+  try {
+    fs.closeSync(fs.openSync("/dev/tty", "r+"));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function tmuxSessionField(filter, format) {
+  return run(TMUX, ["list-sessions", "-f", filter, "-F", format]).trim().split("\n")[0];
+}
+
+export function attachTmuxSession(name) {
+  if (process.env.TMUX) {
+    const ran = spawnSync(TMUX, ["switch-client", "-t", name], { stdio: "inherit" });
+    process.exit(ran.status ?? 0);
+  }
+  const sessionId = tmuxSessionField(`#{==:#{session_name},${name}}`, "#{session_id}");
+  process.on("SIGHUP", () => {});
+  const ran = spawnSync(TMUX, ["attach-session", "-t", name], { stdio: "inherit" });
+  if (sessionId && !terminalOpen()) {
+    const currentName = tmuxSessionField(`#{==:#{session_id},${sessionId}}`, "#{session_name}");
+    const otherClients = run(TMUX, ["list-clients", "-t", sessionId, "-F", "#{client_tty}"]).trim();
+    if (currentName && !otherClients) {
+      run(TMUX, ["kill-session", "-t", sessionId]);
+      removeHubMeta(currentName);
+    }
+  }
+  process.exit(ran.status ?? 0);
 }
 
 export function currentTmuxSession() {

@@ -3,6 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { successorSessionId } from "./handoff.mjs";
+import { fileImage, fromFile, inlineImage } from "./images.mjs";
+import { codexLabel, describeAgyModel, describeClaudeModel, getDefaultCodexConfig } from "./models.mjs";
 import { DEFAULT_CWD, DELEGATED_RUNS_DIR } from "./paths.mjs";
 import { codexOpenSession, liveHolderIndex, resumeId } from "./sessions.mjs";
 
@@ -23,45 +26,23 @@ function shortHome(p) {
 }
 
 export function formatModelAndEffort(provider, rawModel, rawEffort) {
-  let model = String(rawModel || "").trim();
+  const model = String(rawModel || "").trim();
   let effort = String(rawEffort || "").trim().toLowerCase();
 
   if (provider === "agy" && model) {
-    const m = model.match(/^gemini-4-(neon|carbon|hydrogen)(?:-(low|medium|high|xhigh|max))?$/i);
-    if (m) {
-      const fam = m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
-      effort = effort || (m[2] ? m[2].toLowerCase() : "");
-      return {
-        model: `gemini-4-${m[1].toLowerCase()}`,
-        effort,
-        label: effort ? `Gemini 4 ${fam} · ${effort}` : `Gemini 4 ${fam}`,
-      };
-    }
-    const orch = model.match(/^gemini-pro-orchestrator(?:-(neon|carbon|argon))?$/i);
-    if (orch) {
-      const fam = orch[1] ? ` (${orch[1][0].toUpperCase() + orch[1].slice(1)})` : "";
-      return { model, effort, label: `Orchestrator${fam}` };
-    }
+    const agy = describeAgyModel(model);
+    effort = effort || agy.effort;
+    return { model: agy.id, effort, label: effort ? `${agy.label} · ${effort}` : agy.label };
   }
 
   if (provider === "claude" && model) {
-    const low = model.toLowerCase();
-    let short = model;
-    let id = model;
-    if (low.includes("fable")) { short = "Fable"; id = "fable"; }
-    else if (low.includes("opus-5-5")) { short = "Opus 5.5"; id = "opus"; }
-    else if (low.includes("opus")) { short = "Opus"; id = "opus"; }
-    else if (low.includes("sonnet-5-5")) { short = "Sonnet 5.5"; id = "sonnet"; }
-    else if (low.includes("sonnet")) { short = "Sonnet"; id = "sonnet"; }
-    else if (low.includes("haiku")) { short = "Haiku"; id = "haiku"; }
-    return { model: id, effort, label: effort ? `${short} · ${effort}` : short };
+    const claude = describeClaudeModel(model);
+    return { model: claude.id, effort, label: effort ? `${claude.label} · ${effort}` : claude.label };
   }
 
   if (provider === "codex" && model) {
-    let short = model;
-    if (model === "gpt-6.2-sol") short = "GPT-6.2 Sol";
-    else if (model === "gpt-5.4") short = "GPT-5.4";
-    return { model, effort, label: effort ? `${short} · ${effort}` : short };
+    const label = codexLabel(model);
+    return { model, effort, label: effort ? `${label} · ${effort}` : label };
   }
 
   if (!model) return { model: "", effort, label: "" };
@@ -74,17 +55,6 @@ function getDefaultClaudeEffort() {
     return s.effortLevel || "high";
   } catch {
     return "high";
-  }
-}
-
-function getDefaultCodexConfig() {
-  try {
-    const raw = fs.readFileSync(path.join(HOME, ".codex/config.toml"), "utf8");
-    const m = raw.match(/^model\s*=\s*"([^"]+)"/m);
-    const e = raw.match(/^model_reasoning_effort\s*=\s*"([^"]+)"/m);
-    return { model: m ? m[1] : "gpt-6.2-sol", effort: e ? e[1] : "high" };
-  } catch {
-    return { model: "gpt-6.2-sol", effort: "high" };
   }
 }
 
@@ -123,7 +93,9 @@ export function humanizeTitle(raw, fallback = "Session") {
   if (s.length > 0) {
     s = s[0].toUpperCase() + s.slice(1);
   }
-  return s.slice(0, 64) || fallback;
+  // The screen shortens titles to fit; this only stops a whole prompt from becoming one.
+  if (s.length > 140) s = `${s.slice(0, 140).replace(/\s+\S*$/, "")}…`;
+  return s || fallback;
 }
 
 function unquoteArg(val) {
@@ -526,6 +498,7 @@ function readClaudeChatWindow(file, maxMessages, windowBytes) {
     const queued = [];
     let model = null;
     let effort = null;
+    let modelAtMs = 0;
     let turnStartedAtMs = null;
 
     function cleanClaudeUserText(raw) {
@@ -550,6 +523,26 @@ function readClaudeChatWindow(file, maxMessages, windowBytes) {
       if (/^This session is being continued from a previous conversation\b/i.test(cleaned)) return true;
       if (/^\[Request interrupted by user\]$/i.test(cleaned)) return true;
       return false;
+    }
+
+    // Pasted pictures sit in the message, screenshots in the result of the tool that took or read them.
+    function imageLoaders(parts, key, source = "") {
+      return (Array.isArray(parts) ? parts : [])
+        .filter((p) => p?.type === "image" && p.source?.data)
+        .map((p, i) => fromFile(source, () => inlineImage(`claude:${key}:${i}`, p.source.data, path.basename(source))));
+    }
+
+    const toolFiles = new Map();
+
+    function appendToolImages(content) {
+      for (const part of Array.isArray(content) ? content : []) {
+        if (part?.type !== "tool_result") continue;
+        const images = imageLoaders(part.content, part.tool_use_id, toolFiles.get(part.tool_use_id));
+        if (!images.length) continue;
+        if (messages.at(-1)?.role !== "assistant") messages.push({ role: "assistant", text: "", tools: [] });
+        const turn = messages.at(-1);
+        turn.images = [...(turn.images || []), ...images];
+      }
     }
 
     function appendAssistantTurn(texts, tools) {
@@ -579,7 +572,10 @@ function readClaudeChatWindow(file, maxMessages, windowBytes) {
       } catch {
         continue;
       }
-      if (ev.message?.model) model = ev.message.model;
+      if (ev.message?.model) {
+        model = ev.message.model;
+        modelAtMs = Date.parse(ev.timestamp || "") || modelAtMs;
+      }
       if (ev.effort) effort = ev.effort;
 
       if (ev.type === "queue-operation") {
@@ -607,11 +603,16 @@ function readClaudeChatWindow(file, maxMessages, windowBytes) {
       }
 
       if (ev.type === "attachment" && ev.attachment?.type === "queued_command" && ev.attachment?.origin?.kind === "human") {
-        const delivered = cleanClaudeUserText(ev.attachment.prompt);
-        if (!isNonHumanUserText(delivered)) {
+        const prompt = ev.attachment.prompt;
+        const promptText = Array.isArray(prompt)
+          ? prompt.filter((p) => p.type === "text" && p.text).map((p) => p.text).join("\n")
+          : prompt;
+        const delivered = cleanClaudeUserText(promptText);
+        const images = imageLoaders(prompt, ev.uuid);
+        if (!isNonHumanUserText(delivered) || (!delivered && images.length)) {
           const target = queued.findIndex((q) => q.text === delivered);
           if (target >= 0) queued.splice(target, 1);
-          messages.push({ role: "user", text: delivered.slice(0, 12000), tools: [], steps: [], midTurn: true });
+          messages.push({ role: "user", text: delivered.slice(0, 12000), tools: [], steps: [], images, midTurn: true });
         }
         continue;
       }
@@ -626,6 +627,7 @@ function readClaudeChatWindow(file, maxMessages, windowBytes) {
         }
         if (ev.isMeta || ev.isCompactSummary || ev.isVisibleInTranscriptOnly) continue;
         const c = ev.message?.content;
+        appendToolImages(c);
         let txt = "";
         if (typeof c === "string") {
           txt = c;
@@ -636,10 +638,11 @@ function readClaudeChatWindow(file, maxMessages, windowBytes) {
             .join("\n");
         }
         const cleaned = cleanClaudeUserText(txt);
-        if (isNonHumanUserText(cleaned)) continue;
+        const images = imageLoaders(c, ev.uuid);
+        if (isNonHumanUserText(cleaned) && (cleaned || !images.length)) continue;
         const evMs = ev.timestamp ? Date.parse(ev.timestamp) : NaN;
         if (Number.isFinite(evMs)) turnStartedAtMs = evMs;
-        messages.push({ role: "user", text: cleaned.slice(0, 12000), tools: [], steps: [] });
+        messages.push({ role: "user", text: cleaned.slice(0, 12000), tools: [], steps: [], images });
       } else if (ev.type === "assistant" && Array.isArray(ev.message?.content)) {
         const texts = [];
         const tools = [];
@@ -649,6 +652,7 @@ function readClaudeChatWindow(file, maxMessages, windowBytes) {
           } else if (ev.thinkingDisplay === "updates" && part.type === "thinking" && part.thinking?.trim()) {
             texts.push(part.thinking.trim());
           } else if (part.type === "tool_use") {
+            if (part.input?.file_path) toolFiles.set(part.id, String(part.input.file_path));
             tools.push(cleanToolLine(part.name, part.input));
           }
         }
@@ -668,6 +672,7 @@ function readClaudeChatWindow(file, maxMessages, windowBytes) {
       model: fmtModel.model,
       effort: fmtModel.effort,
       modelLabel: fmtModel.label,
+      modelAtMs,
       updatedAtMs: stat.mtimeMs,
       turnStartedAtMs,
       currentTool,
@@ -766,6 +771,35 @@ function codexUserText(content) {
   }).filter(Boolean).join("\n").trim();
 }
 
+function codexImageLoaders(content, key, atMs) {
+  return (content || []).filter((part) => ["input_image", "image", "localImage"].includes(part.type)).map((part, i) => fromFile(part.path, () => {
+    const imageKey = `codex:${key}:${i}`;
+    if (part.path) return fileImage(part.path, { key: imageKey, atMs });
+    const url = part.image_url || part.url || "";
+    return url.startsWith("data:") ? inlineImage(imageKey, url) : null;
+  }));
+}
+
+/** Pictures Codex looked at or generated are their own history items; show them under the message before. */
+function addCodexViewedImages(db, sessionId, messages, from, before) {
+  const rows = db.prepare(`
+    SELECT rollout_ordinal, item_id, created_at_ms,
+           COALESCE(json_extract(item_json, '$.path'), json_extract(item_json, '$.savedPath')) AS file
+    FROM thread_items
+    WHERE thread_id = ? AND rollout_ordinal >= ? AND rollout_ordinal < ?
+      AND item_type IN ('imageView', 'imageGeneration')
+    ORDER BY rollout_ordinal
+  `).all(sessionId, from, before);
+  for (const row of rows) {
+    if (!row.file) continue;
+    const load = fromFile(row.file, () => fileImage(row.file, { key: `codex:${sessionId}:${row.item_id}`, atMs: row.created_at_ms }));
+    const index = messages.findLastIndex((m) => m.position < row.rollout_ordinal);
+    const owner = messages[index];
+    if (owner?.role === "assistant") owner.images = [...(owner.images || []), load];
+    else messages.splice(index + 1, 0, { role: "assistant", text: "", tools: [], images: [load], position: row.rollout_ordinal });
+  }
+}
+
 function readCodexHistoryPage(sessionId, limit, before) {
   return withCodexHistory((db) => {
     const turn = latestCodexTurn(db, sessionId, !before);
@@ -785,11 +819,13 @@ function readCodexHistoryPage(sessionId, limit, before) {
     const messages = [];
     for (const row of page) {
       const user = row.item_type === "userMessage";
-      const text = user ? codexUserText(JSON.parse(row.content || "[]")) : String(row.text || "").trim();
+      const content = user ? JSON.parse(row.content || "[]") : [];
+      const text = user ? codexUserText(content) : String(row.text || "").trim();
       if (!text) continue;
       if (user && /^<(?:subagent_notification|agent-message|task-notification)\b/i.test(text)) continue;
-      messages.push({ role: user ? "user" : "assistant", text, tools: [], position: row.rollout_ordinal });
+      messages.push({ role: user ? "user" : "assistant", text, tools: [], images: codexImageLoaders(content, `${sessionId}:${row.rollout_ordinal}`, row.created_at_ms), position: row.rollout_ordinal });
     }
+    if (page.length) addCodexViewedImages(db, sessionId, messages, page[0].rollout_ordinal, boundary);
     return {
       ...turn,
       messages,
@@ -835,7 +871,8 @@ function readLegacyCodexPage(file, limit, before) {
         .filter((part) => ["output_text", "text"].includes(part.type))
         .map((part) => part.text).filter(Boolean).join("\n\n").trim();
       if (!text || (item.role === "user" && /^(?:# AGENTS\.md|<environment_context>|<permissions|<multi_agent)/.test(text))) continue;
-      messages.push({ role: item.role, text, tools: [], position });
+      const images = item.role === "user" ? codexImageLoaders(item.content, `${path.basename(file)}:${position}`, Date.parse(ev.timestamp || "") || 0) : [];
+      messages.push({ role: item.role, text, tools: [], images, position });
       if (messages.length > limit) break;
     }
   } finally {
@@ -878,6 +915,7 @@ export function readCodexChat(sessionId, maxMessages = 28, cursor = "") {
     let effort = null;
     let turnStartedAtMs = null;
     let turnStatus = null;
+    let modelAtMs = 0;
     let completedTurnAtMs = null;
 
     for (const line of rawLines) {
@@ -904,6 +942,7 @@ export function readCodexChat(sessionId, maxMessages = 28, cursor = "") {
       }
       if (ev.type === "turn_context") {
         if (ev.payload?.model) model = ev.payload.model;
+        modelAtMs = Date.parse(ev.timestamp || "") || modelAtMs;
         if (ev.payload?.effort) effort = ev.payload.effort;
       }
       if (ev.type !== "response_item") continue;
@@ -960,6 +999,7 @@ export function readCodexChat(sessionId, maxMessages = 28, cursor = "") {
       model: fmtModel.model,
       effort: fmtModel.effort,
       modelLabel: fmtModel.label,
+      modelAtMs,
       updatedAtMs: stat.mtimeMs,
       turnStartedAtMs,
       completedTurnAtMs,
@@ -972,6 +1012,12 @@ export function readCodexChat(sessionId, maxMessages = 28, cursor = "") {
   } catch {
     return { supported: false, messages: [] };
   }
+}
+
+function agyImages(ev, source = "") {
+  return (Array.isArray(ev.media) ? ev.media : [])
+    .filter((m) => m.uri && String(m.mime_type).startsWith("image/"))
+    .map((m) => fromFile(source || m.uri, () => fileImage(m.uri, { key: `agy:${m.uri}` })));
 }
 
 export function readAgyChat(sessionId, maxMessages = 28) {
@@ -995,6 +1041,7 @@ export function readAgyChat(sessionId, maxMessages = 28) {
     let lastMsgMs = null;
     let turnStartedAtMs = null;
     let readyAtMs = null;
+    let imageReads = [];
 
     for (const line of rawLines) {
       let ev;
@@ -1015,15 +1062,25 @@ export function readAgyChat(sessionId, maxMessages = 28) {
         const raw = String(ev.content || "");
         const match = raw.match(/<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/);
         const text = (match ? match[1] : raw).trim();
-        if (text) {
-          messages.push({ role: "user", text: text.slice(0, 12000), tools: [] });
+        const images = agyImages(ev);
+        if (text || images.length) {
+          messages.push({ role: "user", text: text.slice(0, 12000), tools: [], images });
         }
+      } else if (ev.type === "GENERIC" && ev.media) {
+        const turn = messages.at(-1);
+        const source = imageReads.shift();
+        if (turn?.role === "assistant") turn.images = [...(turn.images || []), ...agyImages(ev, source)];
       } else if (ev.type === "PLANNER_RESPONSE") {
         if (Number.isFinite(evMs)) lastMsgMs = evMs;
         const text = typeof ev.content === "string" ? ev.content.trim() : "";
         const tools = Array.isArray(ev.tool_calls)
           ? ev.tool_calls.map((tc) => (typeof tc === "string" ? tc : cleanToolLine(tc.name || "tool", tc.args || tc.arguments || tc.input)))
           : [];
+        // The picture arrives in a later event that does not name the file, in the order it was asked for.
+        const reads = (Array.isArray(ev.tool_calls) ? ev.tool_calls : [])
+          .map((tc) => String(tc?.args?.Path || "").replace(/^"|"$/g, ""))
+          .filter((p) => /\.(?:png|jpe?g|gif|webp)$/i.test(p));
+        if (tools.length) imageReads = reads;
         if (tools.length) readyAtMs = null;
         else if (text && ev.status === "DONE" && Number.isFinite(evMs)) readyAtMs = evMs;
         if (!text && !tools.length) continue;
@@ -1128,7 +1185,7 @@ function isDelegationProxy(transcriptPath) {
   }
 }
 
-function delegatedSessionIds() {
+export function delegatedSessionIds() {
   const ids = new Set();
   if (!fs.existsSync(DELEGATED_RUNS_DIR)) return ids;
   for (const file of fs.readdirSync(DELEGATED_RUNS_DIR)) {
@@ -1445,12 +1502,24 @@ function discoverBackgroundTasksForRoot(rootPid, procTable, claimedAgentPids) {
 function discoverClaudeThreads(procTable, { limit = 12 } = {}) {
   const dir = path.join(HOME, ".claude/sessions");
   const rawSessions = [];
+  const parked = [];
   if (fs.existsSync(dir)) {
     for (const file of fs.readdirSync(dir)) {
       if (!file.endsWith(".json")) continue;
       try {
         const data = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8"));
         if (!isPidAlive(data.pid)) continue;
+        const successorId = successorSessionId(data);
+        if (successorId) {
+          parked.push({
+            pid: Number(data.pid),
+            oldId: data.sessionId,
+            successorId,
+            startedAtMs: Number(data.startedAt) || 0,
+            tmuxHint: data.tmux ? String(data.tmux).split(":")[0] : null,
+          });
+          continue;
+        }
         const preview = readClaudePreview(data.cwd, data.sessionId, null, 3);
         const transcriptFile = findClaudeTranscript(data.cwd, data.sessionId);
         const promptTitle = transcriptFile ? readFirstUserPrompt(transcriptFile) : "";
@@ -1489,6 +1558,14 @@ function discoverClaudeThreads(procTable, { limit = 12 } = {}) {
     }
   }
 
+  for (const old of parked) {
+    const current = rawSessions.find((s) => s.id === old.successorId);
+    if (!current) continue;
+    current.tmuxHint = current.tmuxHint || old.tmuxHint;
+    current.startedAtMs = old.startedAtMs || current.startedAtMs;
+    current.parkedPids = [...(current.parkedPids || []), old.pid];
+  }
+
   const pidMap = new Map(rawSessions.map((s) => [s.pid, s]));
   const allPids = new Set(pidMap.keys());
   const roots = [];
@@ -1508,8 +1585,10 @@ function discoverClaudeThreads(procTable, { limit = 12 } = {}) {
   const dedupedRoots = new Map();
   for (const root of roots) {
     const subagents = discoverClaudeSubagents(root.rawCwd, root.id);
-    const bgTasks = discoverBackgroundTasksForRoot(root.pid, procTable, childAgentPids);
-    const delegated = discoverDelegatedRuns(root.pid, root.rawCwd, procTable);
+    const rootPids = [root.pid, ...(root.parkedPids || [])];
+    delete root.parkedPids;
+    const bgTasks = rootPids.flatMap((pid) => discoverBackgroundTasksForRoot(pid, procTable, childAgentPids));
+    const delegated = rootPids.flatMap((pid) => discoverDelegatedRuns(pid, root.rawCwd, procTable));
     root.children.push(...subagents, ...delegated, ...bgTasks);
     root.children.sort(compareWorkOrder);
     const existing = dedupedRoots.get(root.id);
@@ -1528,7 +1607,10 @@ function discoverClaudeThreads(procTable, { limit = 12 } = {}) {
   }
 
   const activeList = [...dedupedRoots.values()].sort((a, b) => b.updatedAtMs - a.updatedAtMs);
-  const historical = discoverHistoricalClaudeThreads(new Set(dedupedRoots.keys()), limit);
+  const historical = discoverHistoricalClaudeThreads(
+    new Set([...dedupedRoots.keys(), ...parked.map((old) => old.oldId)]),
+    limit,
+  );
   return [...activeList, ...historical];
 }
 
@@ -1874,7 +1956,7 @@ export function findSessionIdsByTmuxPanes(panePidMap) {
         if (anc && paneOwnerByPid.has(anc)) {
           sessionByTmux.set(paneOwnerByPid.get(anc), {
             provider: "claude",
-            sessionId: data.sessionId,
+            sessionId: successorSessionId(data) || data.sessionId,
             cwd: data.cwd,
             title: data.name,
           });

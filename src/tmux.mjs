@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { agyModelArg } from "./models.mjs";
 import {
   AGY_BIN,
   BIN_DIR,
@@ -171,11 +172,7 @@ function buildAgentCommand({ provider, model, effort, sessionId }) {
     const parts = [AGY_BIN];
     if (sid) parts.push("--conversation", sid);
     if (m) {
-      let agyModel = m;
-      if (/^gemini-4-(neon|carbon|hydrogen)$/i.test(m) && e) {
-        agyModel = `${m}-${e}`;
-      }
-      parts.push("--model", agyModel);
+      parts.push("--model", agyModelArg(m, e));
     }
     if (e) parts.push("--effort", e);
     return parts.join(" ");
@@ -223,6 +220,7 @@ export function createSession({ name, preset = "opus", provider, model, effort, 
     provider: resolvedProvider,
     model: resolvedModel || "",
     effort: resolvedEffort || "",
+    modelSetAtMs: startedAtMs,
     cwd: startDir,
   });
 
@@ -1155,6 +1153,7 @@ export function resumeExternalSession({
     title: title || prevMeta.title || finalName,
     model: nextModel,
     effort: nextEffort,
+    modelSetAtMs: forceRestart ? Date.now() : prevMeta.modelSetAtMs,
   });
   return { name: finalName, reused: false, cwd: startDir.replace(os.homedir(), "~") };
 }

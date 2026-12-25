@@ -18,7 +18,15 @@ import {
   shortProject,
 } from "./discovery.mjs";
 import { enrichThread } from "./enrichment.mjs";
+import { currentClaudeSessionId } from "./handoff.mjs";
 import {
+  adoptThread, changeOutbox, dropThread, enqueue, outboxContinues, outboxCount, outboxView, pauseThread, rekeyThread, startOutbox,
+} from "./outbox.mjs";
+import { pruneImages, serveImage, withImages } from "./images.mjs";
+import { getModelCatalog, preferRecordedModel, refreshAgyModels } from "./models.mjs";
+import {
+  DEFAULT_CWD,
+  HOME,
   AGY_BIN,
   ASSETS_DIR,
   CAFFEINATE_BIN,
@@ -37,6 +45,7 @@ import {
   startCompletionWatcher,
   subscriptionCount,
 } from "./push.mjs";
+import { refreshSearchIndex, searchThreads } from "./search.mjs";
 import { liveHolders } from "./sessions.mjs";
 import { acknowledgeThreads, readAt } from "./thread-activity.mjs";
 import {
@@ -90,11 +99,15 @@ async function changeThread({ action, provider, sessionId, tmuxName, confirmed }
   if (!AGENT_PROVIDERS.has(provider) || typeof sessionId !== "string") {
     throw new Error("Invalid thread.");
   }
-  const thread = buildUnifiedThreads({ force: true }).find(
+  let thread = buildUnifiedThreads({ force: true }).find(
     (item) =>
       item.provider === provider &&
       (item.id === sessionId || (sessionId === `tmux:${tmuxName}` && item.tmuxName === tmuxName)),
   );
+  // Search also opens threads that are too old for the list.
+  if (!thread && UUID.test(sessionId) && hasSavedConversation({ provider, sessionId })) {
+    thread = { provider, id: sessionId, status: "idle", tmuxName: null };
+  }
   if (!thread) throw new Error("Thread not found. Refresh the thread list and try again.");
 
   if (action === "hide" || action === "show") {
@@ -638,7 +651,9 @@ function readBody(req, maxBytes = 256 * 1024) {
     });
     req.on("end", () => {
       try {
-        resolve(raw ? JSON.parse(raw) : {});
+        const body = raw ? JSON.parse(raw) : {};
+        if (body.provider === "claude") body.sessionId = currentClaudeSessionId(body.sessionId);
+        resolve(body);
       } catch {
         reject(new Error("Invalid JSON"));
       }
@@ -709,14 +724,19 @@ function buildUnifiedThreads({ force = false } = {}) {
       thread.status = "active";
       if (!thread.startedAtMs && hit.createdMs) thread.startedAtMs = hit.createdMs;
       const paneInfo = inspectLivePane(thread.provider, hit.name);
-      if (paneInfo.queued.length > 0) thread.queuedCount = paneInfo.queued.length;
+      const waiting = paneInfo.queued.length + outboxCount({ provider: thread.provider, sessionId: thread.id, tmuxName: hit.name });
+      if (waiting > 0) thread.queuedCount = waiting;
       if (paneInfo.working !== null) {
         thread.paneWorking = paneInfo.working;
         thread.liveState = paneInfo.working ? "busy" : "idle";
       }
       const meta = getSessionMeta(hit.name);
       if (meta?.model || meta?.effort) {
-        const fmtM = formatModelAndEffort(thread.provider, meta.model || thread.model, meta.effort || thread.effort);
+        const fmtM = formatModelAndEffort(
+          thread.provider,
+          preferRecordedModel(meta.model, thread.model),
+          meta.effort || thread.effort,
+        );
         thread.model = fmtM.model || thread.model;
         thread.effort = fmtM.effort || thread.effort;
         thread.modelLabel = fmtM.label || thread.modelLabel;
@@ -762,7 +782,7 @@ function buildUnifiedThreads({ force = false } = {}) {
       startedAtMs: s.createdMs || 0,
       liveState: paneInfo.working ? "busy" : "idle",
       paneWorking: paneInfo.working,
-      queuedCount: paneInfo.queued.length || 0,
+      queuedCount: paneInfo.queued.length + outboxCount({ provider: resolvedProv, sessionId: `tmux:${s.name}`, tmuxName: s.name }),
       model: fmtM.model || null,
       effort: fmtM.effort || null,
       modelLabel: fmtM.label || "",
@@ -791,6 +811,10 @@ function buildUnifiedThreads({ force = false } = {}) {
       thread.working = ["busy", "working", "running"].includes(thread.liveState);
     }
     delete thread.paneWorking;
+    const seenOnMac = thread.status !== "active" || Boolean(tmuxByName.get(thread.tmuxName)?.attached);
+    if (thread.kind === "main" && seenOnMac && thread.readyAtMs && thread.readyAtMs > readAt(thread)) {
+      acknowledgeThreads([{ provider: thread.provider, id: thread.id, readyAtMs: thread.readyAtMs }]);
+    }
     thread.readAtMs = readAt(thread);
     if (thread.status === "active") enrichThread(thread);
   }
@@ -824,6 +848,55 @@ function ensureThreadTmux(body) {
   });
   return { name: res.name, created: !res.reused };
 }
+
+/** Folders to start in: the default first, then the ones used most recently. */
+function recentFolders() {
+  const used = [...getCachedMacSessions()]
+    .sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0))
+    .map((t) => path.resolve(String(t.rawCwd || "").replace(/^~(?=\/|$)/, HOME)))
+    .filter((dir) => dir.startsWith(HOME) && fs.existsSync(dir));
+  return [...new Set([DEFAULT_CWD, ...used])].slice(0, 14).map((dir) => dir.replace(HOME, "~"));
+}
+
+const lastTypedAt = new Map();
+
+/** What the agent is doing right now: idle, busy, sent (just got a message), prompt (it asked something) or closed. */
+function readiness(ref) {
+  const sessionId = ref.provider === "claude" ? currentClaudeSessionId(ref.sessionId) : ref.sessionId;
+  if (sessionId !== ref.sessionId) adoptThread({ ...ref, sessionId });
+  const name = resolveLiveTmuxName({ provider: ref.provider, sessionId, tmuxName: ref.tmuxName });
+  if (!name) return "closed";
+  const pane = inspectLivePane(ref.provider, name);
+  if (pane.hasInteractivePrompt || extractInteractivePromptFromPane(ref.provider, name)) return "prompt";
+  if (pane.working || pane.queued.length) return "busy";
+  if (Date.now() - (lastTypedAt.get(name) || 0) < 3000) return "sent";
+  if (ref.provider === "codex") return UUID.test(sessionId || "") && readCodexActivity(sessionId)?.busy ? "busy" : "idle";
+  const known = getCachedMacSessions().find((t) => t.provider === ref.provider && t.id === sessionId);
+  return ["busy", "waiting", "working", "running"].includes(known?.liveState) ? "busy" : "idle";
+}
+
+/** Types a message into the agent. With now, a working agent gets it straight away. */
+async function deliverMessage(ref, text, now) {
+  const state = readiness(ref);
+  if (state === "prompt") throw new Error("Answer the agent's question first.");
+  const { name } = ensureThreadTmux(ref);
+  await sendText(name, text, true, ref.provider);
+  lastTypedAt.set(name, Date.now());
+  recordHubQueued({ sessionId: ref.sessionId, tmuxName: name, text });
+  if (now && (state === "busy" || state === "sent") && ref.provider !== "codex") {
+    await new Promise((r) => setTimeout(r, 350));
+    sendQueuedImmediately(ref.provider, name);
+    markSendingNow([name, ref.sessionId], [text]);
+  }
+  return name;
+}
+
+function outboxBlockFor(interactivePrompt, liveTmux) {
+  if (interactivePrompt) return "prompt";
+  return liveTmux ? "" : "closed";
+}
+
+const outboxHub = { readiness, deliver: deliverMessage };
 
 const PUBLIC_ASSETS = {
   "/favicon.png": { file: "favicon.png", mime: "image/png" },
@@ -891,7 +964,24 @@ const server = http.createServer(async (req, res) => {
         "content-type": "text/html; charset=utf-8",
         "cache-control": "no-store",
       });
-      res.end(HTML);
+      const catalog = JSON.stringify(getModelCatalog()).replace(/</g, "\\u003c");
+      res.end(HTML.replace("__MODEL_CATALOG__", () => catalog));
+      return;
+    }
+
+    const imageMatch = url.pathname.match(/^\/api\/images\/([0-9a-f]{32})$/);
+    if (req.method === "GET" && imageMatch) {
+      await serveImage(res, imageMatch[1], url.searchParams.get("thumb") === "1");
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/models") {
+      sendJson(res, 200, getModelCatalog());
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/folders") {
+      sendJson(res, 200, { folders: recentFolders() });
       return;
     }
 
@@ -911,6 +1001,15 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "GET" && url.pathname === "/api/threads/search") {
+      refreshSearchIndex();
+      const hidden = readHiddenThreads();
+      const found = searchThreads(url.searchParams.get("q"));
+      for (const thread of found.results) thread.hidden = threadKeys(thread).some((key) => hidden.has(key));
+      sendJson(res, 200, found);
+      return;
+    }
+
     if (req.method === "POST" && url.pathname === "/api/threads/read") {
       if (req.headers["content-type"]?.split(";")[0] !== "application/json") {
         return sendJson(res, 415, { error: "Read status requires JSON." });
@@ -925,7 +1024,9 @@ const server = http.createServer(async (req, res) => {
       if (req.headers["content-type"]?.split(";")[0] !== "application/json") {
         return sendJson(res, 415, { error: "Thread actions require JSON." });
       }
-      await changeThread(await readBody(req));
+      const body = await readBody(req);
+      await changeThread(body);
+      if (body.action === "delete") dropThread(body);
       sendJson(res, 200, { ok: true });
       return;
     }
@@ -953,18 +1054,26 @@ const server = http.createServer(async (req, res) => {
       const provider = url.searchParams.get("provider") || "claude";
       let id = url.searchParams.get("id") || "";
       let cwd = url.searchParams.get("cwd") || "";
-      const file = url.searchParams.get("file") || "";
+      let file = url.searchParams.get("file") || "";
       let tmux = url.searchParams.get("tmux") || "";
       const before = url.searchParams.get("before");
       if (before !== null) {
         if (provider !== "codex" || !UUID.test(id)) throw new Error("Invalid history request.");
-        sendJson(res, 200, readCodexChat(id, 40, before));
+        const page = readCodexChat(id, 40, before);
+        sendJson(res, 200, { ...page, messages: withImages(page.messages, cwd) });
         return;
       }
 
       if (id.startsWith("run:")) {
         sendJson(res, 200, readDelegatedRunChat(id.slice(4), provider));
         return;
+      }
+
+      const currentId = provider === "claude" ? currentClaudeSessionId(id) : id;
+      const continued = currentId !== id;
+      if (continued) {
+        id = currentId;
+        file = "";
       }
 
       const isTempId = !id || id.startsWith("tmux:");
@@ -1027,6 +1136,12 @@ const server = http.createServer(async (req, res) => {
       }
 
       const liveTmux = resolveLiveTmuxName({ provider, sessionId: hasRealId ? id : "", tmuxName: tmux });
+      // The transcript only records model and effort once the agent answers, so a newer switch in the hub wins until then.
+      const switched = liveTmux ? getSessionMeta(liveTmux) : null;
+      if (switched?.modelSetAtMs > (chat.modelAtMs || 0)) {
+        const fmtM = formatModelAndEffort(provider, switched.model || chat.model, switched.effort || chat.effort);
+        chat = { ...chat, model: fmtM.model, effort: fmtM.effort, modelLabel: fmtM.label };
+      }
       let busy = false;
       if (provider === "codex") {
         busy = Boolean(chat.busy && (threadState?.status === "active" || liveTmux));
@@ -1035,6 +1150,7 @@ const server = http.createServer(async (req, res) => {
       } else {
         busy = Boolean(chat.busy && liveTmux);
       }
+      if (hasRealId) adoptThread({ provider, sessionId: id, tmuxName: liveTmux || tmux });
       const qRes = buildThreadQueue({ provider, sessionId: hasRealId ? id : "", tmuxName: tmux, chat, isBusy: busy });
       const interactivePrompt = liveTmux ? extractInteractivePromptFromPane(provider, liveTmux) : null;
       const hasSending = qRes.queued.some((item) => item.state === "sending");
@@ -1050,11 +1166,15 @@ const server = http.createServer(async (req, res) => {
       if (interactivePrompt) busy = false;
       sendJson(res, 200, {
         ...chat,
+        messages: withImages(chat.messages || [], cwd),
         readyAtMs,
         sessionId: hasRealId ? id : undefined,
+        continued,
         title: resolvedTitle || undefined,
         tmuxName: qRes.tmuxName,
         queued: qRes.queued,
+        outbox: outboxView({ provider, sessionId: id, tmuxName: liveTmux || tmux }),
+        outboxBlock: outboxBlockFor(interactivePrompt, liveTmux),
         streamingText,
         liveActivity: busy ? paneLive.activity || chat.currentActivity || "" : "",
         liveStatus: busy ? paneLive.status : null,
@@ -1102,34 +1222,44 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "POST" && url.pathname === "/api/threads/outbox") {
+      const body = await readBody(req);
+      let error = "";
+      try {
+        if (body.action !== "view") await changeOutbox(body, body, outboxHub);
+      } catch (err) {
+        error = err.message;
+      }
+      sendJson(res, 200, { ok: !error, error, outbox: outboxView(body) });
+      return;
+    }
+
     if (req.method === "POST" && url.pathname === "/api/threads/send") {
       const body = await readBody(req);
+      const isMessage = !body.key && !body.direct && body.enter !== false && String(body.text ?? "").trim();
+      if (isMessage) {
+        const state = readiness(body);
+        const follows = outboxCount(body) > 0 && !outboxView(body).paused;
+        if (["busy", "sent", "prompt"].includes(state) || follows) {
+          enqueue(body, String(body.text).trim());
+          sendJson(res, 200, { ok: true, queued: true, tmuxName: body.tmuxName, outbox: outboxView(body) });
+          return;
+        }
+        const name = await deliverMessage(body, String(body.text));
+        sendJson(res, 200, { ok: true, tmuxName: name, outbox: outboxView(body) });
+        return;
+      }
       const ensured = ensureThreadTmux(body);
       if (ensured.created && body.key) {
         await new Promise((r) => setTimeout(r, 1400));
       }
       if (body.key) {
+        // Stopping the agent must not set off the next message.
+        if (body.key === "Escape" || body.key === "C-c") pauseThread({ ...body, tmuxName: ensured.name });
         sendKey(ensured.name, body.key);
       } else {
-        const text = String(body.text ?? "");
         const pressEnter = body.enter !== false;
-        let submitKey = "Enter";
-        let wasBusy = Boolean(body.busy);
-        if (pressEnter && body.provider === "codex" && UUID.test(body.sessionId || "")) {
-          if (readCodexChat(body.sessionId, 1).busy) {
-            submitKey = "Tab";
-            wasBusy = true;
-          }
-        }
-        await sendText(ensured.name, text, pressEnter, pressEnter ? body.provider : undefined, submitKey);
-        if (text.trim() && body.enter !== false) {
-          recordHubQueued({
-            sessionId: body.sessionId,
-            tmuxName: ensured.name,
-            text,
-            state: wasBusy ? "queued" : "sending",
-          });
-        }
+        await sendText(ensured.name, String(body.text ?? ""), pressEnter, pressEnter ? body.provider : undefined);
       }
       sendJson(res, 200, { ok: true, tmuxName: ensured.name });
       return;
@@ -1204,6 +1334,7 @@ const server = http.createServer(async (req, res) => {
           cwd: body.cwd || prevMeta?.cwd,
         });
         clearHubQueued({ sessionId: body.sessionId, tmuxName: created.name });
+        rekeyThread(body, { sessionId: `tmux:${created.name}`, tmuxName: created.name });
         sendJson(res, 200, {
           ok: true,
           tmuxName: created.name,
@@ -1373,7 +1504,13 @@ server.listen(PORT, "127.0.0.1", () => {
   const caffeinatePid = startWakeLock();
   recordRuntimeState(caffeinatePid);
   console.log(`[${new Date().toISOString()}] agent-hub listening on http://127.0.0.1:${PORT} (pid ${process.pid})`);
-  startCompletionWatcher(() => buildUnifiedThreads());
+  startCompletionWatcher(() =>
+    buildUnifiedThreads().filter((t) => !(t.tmuxName && outboxContinues({ provider: t.provider, sessionId: t.id, tmuxName: t.tmuxName }))),
+  );
+  startOutbox(outboxHub);
+  refreshSearchIndex();
+  void refreshAgyModels();
+  pruneImages();
 });
 
 for (const signal of ["SIGTERM", "SIGINT"]) {

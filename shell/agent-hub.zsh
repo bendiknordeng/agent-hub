@@ -51,16 +51,30 @@ codex() {
   command codex "$@"
 }
 
+_agy_should_skip_permissions() {
+  local first=${1:-}
+  local arg
+  for arg in "$@"; do
+    case $arg in -h|--help|-v|--version|--dangerously-skip-permissions) return 1 ;; esac
+  done
+  case $first in acp|agent|agents|agentview|changelog|conversations|help|install|login|logout|mcp|mic-serve|models|plugin|plugins|remote-control|server|update|usage) return 1 ;; esac
+  return 0
+}
+
 agy() {
   if _agent_can_tmux agy "$@"; then
     "$_agent_hub_node" "$_agent_hub_dir/bin/agent-tmux.mjs" run agy "$@"
     return $?
   fi
-  command agy "$@"
+  if _agy_should_skip_permissions "$@"; then
+    command agy --dangerously-skip-permissions "$@"
+  else
+    command agy "$@"
+  fi
 }
 
 # Interactive cockpit & quick launchers
-unalias a c cr x xr z zr 2>/dev/null
+unalias a c cr f x xr z zr 2>/dev/null
 a() { "$_agent_hub_node" "$_agent_hub_dir/bin/agents.mjs" "$@"; }
 
 c() {
@@ -142,3 +156,5 @@ end run
 APPLESCRIPT
   print "Åpnet ${#missing} faner: ${(j:, :)missing}"
 }
+
+f() { faner "$@"; }

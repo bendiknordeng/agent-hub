@@ -5,9 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { discoverAllMacSessions, readAgyChat, readClaudeChat, readCodexChat } from "../src/discovery.mjs";
+import { agyModelArg } from "../src/models.mjs";
 import { CAFFEINATE_BIN, dataPath, ensureDataDir } from "../src/paths.mjs";
 import {
   TMUX,
+  attachTmuxSession,
   currentTmuxSession,
   listTmuxSessions,
   liveHolderIndex,
@@ -176,8 +178,7 @@ function modelArgs(provider, model, effort) {
     if (effort) args.push("-c", `model_reasoning_effort="${effort}"`);
   } else {
     if (model) {
-      const resolved = /^gemini-4-(neon|carbon|hydrogen)$/i.test(model) && effort ? `${model}-${effort}` : model;
-      args.push("--model", resolved);
+      args.push("--model", agyModelArg(model, effort));
     }
     if (effort) args.push("--effort", effort);
   }
@@ -207,15 +208,9 @@ function launch(provider, args, title = "") {
   process.exit(ran.status ?? 0);
 }
 
-function attachTmux(name) {
-  const tmuxArgs = process.env.TMUX ? ["switch-client", "-t", name] : ["attach-session", "-t", name];
-  const ran = spawnSync(TMUX, tmuxArgs, { stdio: "inherit" });
-  process.exit(ran.status ?? 0);
-}
-
 function attachBackgroundInTmux(t) {
   const name = tmuxName("claude", t.id);
-  if (tmuxSessionExists(name)) attachTmux(name);
+  if (tmuxSessionExists(name)) attachTmuxSession(name);
   const wanted = (t.rawCwd || "").replace(/^~/, os.homedir());
   const cwd = wanted && fs.existsSync(wanted) ? wanted : os.homedir();
   const createArgs = ["new-session", "-d", "-s", name, "-c", cwd];
@@ -228,11 +223,11 @@ function attachBackgroundInTmux(t) {
   const meta = { provider: "claude", cwd, sessionId: t.id };
   if (t.title) meta.title = t.title;
   saveHubMeta(name, meta);
-  attachTmux(name);
+  attachTmuxSession(name);
 }
 
 function open(t) {
-  if (t.tmux) attachTmux(t.tmux);
+  if (t.tmux) attachTmuxSession(t.tmux);
   if (t.bgJob && t.provider === "claude" && !t.outside) attachBackgroundInTmux(t);
   if (t.outside) {
     console.error("This thread is open in a terminal outside tmux. Close it there first so `a` can open it inside tmux.");

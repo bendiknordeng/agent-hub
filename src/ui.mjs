@@ -1,3 +1,10 @@
+import { LIGHTBOX_CSS, LIGHTBOX_HTML, LIGHTBOX_JS } from "./lightbox.mjs";
+import { MOTION_CSS, MOTION_JS } from "./motion.mjs";
+import { QUEUE_CSS, QUEUE_JS } from "./queue-dock.mjs";
+import { RECENT_CSS, RECENT_JS } from "./recent.mjs";
+import { NEW_THREAD_CSS, NEW_THREAD_JS } from "./new-thread.mjs";
+import { SEARCH_BAR_HTML, SEARCH_BUTTON_HTML, SEARCH_CSS, SEARCH_JS } from "./search-ui.mjs";
+
 export const MANIFEST = JSON.stringify({
   name: "Agent Hub",
   short_name: "Agent Hub",
@@ -216,8 +223,7 @@ html.kb-open #screen-thread {
   background: var(--bg);
   touch-action: pan-y;
 }
-#screen-thread.swiping { box-shadow: -16px 0 36px rgba(0, 0, 0, 0.85); will-change: transform; }
-#screen-thread.animating { transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1); will-change: transform; }
+#screen-thread.thread-layer { z-index: 29; pointer-events: none; }
 
 /* Pull to refresh */
 .ptr {
@@ -705,50 +711,6 @@ html.kb-open #screen-thread {
 .empty-msg { padding: 36px 20px; text-align: center; color: var(--text-3); font-size: 14px; }
 
 /* Thread Detail View */
-.thread-nav {
-  display: grid;
-  grid-template: "back heading tools" auto / auto minmax(0, 1fr) auto;
-  align-items: center;
-  column-gap: 4px;
-  padding: 6px 10px 6px 8px;
-  background: var(--bg);
-  border-bottom: 0.5px solid var(--sep);
-  flex: none;
-}
-.thread-nav[data-subthread] {
-  grid-template:
-    "back back" auto
-    "heading tools" auto / minmax(0, 1fr) auto;
-  padding-top: 0;
-  padding-bottom: 8px;
-}
-.back-btn {
-  grid-area: back;
-  appearance: none;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--text);
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0 12px;
-  font: 500 13px/1.2 -apple-system, sans-serif;
-  text-align: left;
-  cursor: pointer;
-}
-.back-btn:active { background: var(--surface-2); }
-.back-btn svg { width: 20px; height: 20px; flex: none; stroke: currentColor; fill: none; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
-.thread-nav[data-subthread] .back-btn { color: var(--text-2); }
-.thread-parent-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.thread-parent-title[hidden] { display: none; }
-.thread-head {
-  grid-area: heading;
-  min-width: 0;
-}
-.thread-nav[data-subthread] .thread-head { margin-left: 12px; }
 .thread-title-line { display: flex; align-items: center; gap: 7px; }
 .thread-title-line img { width: 16px; height: 16px; object-fit: contain; flex: none; }
 .thread-head-text {
@@ -764,26 +726,6 @@ html.kb-open #screen-thread {
 }
 .thread-tools { grid-area: tools; display: flex; align-items: center; }
 .thread-tools .nav-btn { width: 44px; height: 44px; }
-.model-trigger {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  padding: 0;
-  margin-top: 2px;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font: 400 11.5px/1.2 -apple-system, sans-serif;
-  color: var(--text-2);
-  cursor: pointer;
-  max-width: 100%;
-  text-align: left;
-}
-.model-trigger span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.model-trigger:disabled { cursor: default; }
-.model-trigger:disabled svg { display: none; }
-.model-trigger:active { color: var(--blue); }
-.model-trigger svg { width: 11px; height: 11px; stroke: currentColor; fill: none; stroke-width: 2.2; flex: none; opacity: 0.7; }
 .effort-seg {
   display: grid;
   grid-auto-flow: column;
@@ -1222,6 +1164,7 @@ html.kb-open #screen-thread {
   font-size: inherit;
   color: inherit;
 }
+${LIGHTBOX_CSS}
 .tool-fold {
   margin-top: 4px;
   max-width: 100%;
@@ -1408,7 +1351,6 @@ html.kb-open #screen-thread {
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
   cursor: pointer;
 }
-.jump-btn.show { display: inline-flex; }
 .jump-btn svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Native iOS Messages-style Composer */
@@ -1416,11 +1358,7 @@ html.kb-open #screen-thread {
   position: relative;
   flex: none;
   background: var(--bg);
-  border-top: 0.5px solid var(--sep);
-  padding: 8px 12px max(8px, env(safe-area-inset-bottom));
-}
-html.kb-open .composer {
-  padding-bottom: 8px;
+  padding: 8px 12px;
 }
 .keys { display: none; gap: 6px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: none; }
 .keys.open { display: flex; }
@@ -1867,7 +1805,6 @@ html.kb-open .composer {
   justify-content: center;
   z-index: 60;
 }
-.sheet-bg.open { display: flex; }
 .sheet {
   width: 100%;
   max-width: 540px;
@@ -1911,70 +1848,18 @@ html.kb-open .composer {
 #close-thread-confirmation .thread-close-error { margin: 0 0 12px; }
 .load-history { align-self: center; margin: 6px 0; }
 #thread-action-btn[hidden], #filters-bar[hidden], #hidden-filter[hidden], .thread-actions[hidden], .thread-actions [hidden] { display: none; }
-.new-picker {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.provider-card {
-  width: 100%;
-  appearance: none;
-  border: 0.5px solid var(--sep-strong);
-  background: var(--bg);
-  color: var(--text);
-  border-radius: 14px;
-  padding: 12px 14px;
-  text-align: left;
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.provider-card:active { background: var(--surface-2); }
-.provider-card.loading { opacity: 0.6; pointer-events: none; }
-.provider-top {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.provider-meta {
-  flex: 1;
-  min-width: 0;
-}
-.provider-name {
-  font-size: 15.5px;
-  font-weight: 600;
-  line-height: 1.2;
-}
-.provider-model {
-  margin-top: 2px;
-  font-size: 12.5px;
-  color: var(--text-2);
-}
-.provider-quota {
-  text-align: right;
-  flex: none;
-}
-.provider-pct {
-  font-size: 13.5px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.provider-pct.ok { color: var(--ok); }
-.provider-pct.warn { color: var(--warn); }
-.provider-pct.bad { color: var(--bad); }
-.provider-qsub {
-  margin-top: 2px;
-  font-size: 11px;
-  color: var(--text-3);
-}
+${MOTION_CSS}
+${QUEUE_CSS}
+${NEW_THREAD_CSS}
+${RECENT_CSS}
+${SEARCH_CSS}
 </style>
 </head>
 <body>
 <div class="app">
   <header class="navbar" id="main-header">
-    <div class="nav-title" id="nav-title">Agent Hub</div>
-    <div class="nav-actions">
+    <div class="nav-title" id="nav-title">Agent Hub</div>${SEARCH_BAR_HTML}
+    <div class="nav-actions">${SEARCH_BUTTON_HTML}
       <button class="nav-btn" id="project-group-btn" onclick="toggleProjectGrouping()" aria-label="Group by project" title="Group by project">
         <svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
       </button>
@@ -2000,19 +1885,12 @@ html.kb-open .composer {
 
   <section class="screen" id="screen-thread">
     <header class="thread-nav" id="thread-nav">
-      <button type="button" class="back-btn" id="thread-back" onclick="closeThread()" aria-label="Back to threads">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
-        <span class="thread-parent-title" id="thread-parent-title" hidden></span>
-      </button>
       <div class="thread-head">
         <div class="thread-title-line">
           <img id="th-logo" alt="">
           <h1 class="thread-head-text" id="th-title"></h1>
         </div>
-        <button class="model-trigger" id="th-model-btn" onclick="openModelModal()">
-          <span id="th-model-text"></span>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-        </button>
+        <div class="thread-parent-title" id="thread-parent-title" hidden></div>
       </div>
       <div class="thread-tools">
         <button class="nav-btn" id="mode-btn" style="display:none" onclick="toggleViewMode()" aria-label="Toggle between Chat and Raw terminal">
@@ -2020,9 +1898,6 @@ html.kb-open .composer {
         </button>
         <button class="nav-btn" id="keys-btn" style="display:none" onclick="toggleKeys()" aria-label="Special keys">
           <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><line x1="6" y1="10" x2="6.01" y2="10"/><line x1="10" y1="10" x2="10.01" y2="10"/><line x1="14" y1="10" x2="14.01" y2="10"/><line x1="18" y1="10" x2="18.01" y2="10"/><line x1="7" y1="14" x2="17" y2="14"/></svg>
-        </button>
-        <button class="nav-btn" id="thread-action-btn" onclick="openThreadActions()" aria-label="Thread actions" hidden>
-          <svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-linecap="round" stroke-width="3"/></svg>
         </button>
       </div>
     </header>
@@ -2055,6 +1930,12 @@ html.kb-open .composer {
         </div>
       </div>
     </div>
+    <section class="queue-dock" id="queue-dock" aria-label="Queue" hidden>
+      <div class="queue-card">
+        <div class="queue-top"><span id="queue-title" role="status"></span><button type="button" id="queue-action" onclick="queueHeaderAction()"></button></div>
+        <div class="queue-rows" id="queue-rows"></div>
+      </div>
+    </section>
     <div class="composer" id="thread-dock">
       <div class="keys" id="keys-row">
         <button class="key-chip" onclick="sendSpecial('Enter')">Enter</button>
@@ -2112,6 +1993,23 @@ html.kb-open .composer {
         </div>
       </div>
     </div>
+    <nav class="thread-menu" id="thread-menu" aria-label="Thread menu">
+      <div class="thread-menu-clip"><div class="thread-menu-row">
+        <button type="button" class="menu-btn model-trigger" id="th-model-btn" onclick="openModelModal()">
+          <span id="th-model-text"></span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <button type="button" class="menu-btn" id="thread-action-btn" onclick="openThreadActions()" aria-label="Thread actions" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></svg>
+        </button>
+        <button type="button" class="menu-btn" id="thread-main-btn" onclick="goToMainThread()" aria-label="Main thread" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 20h-6a4 4 0 0 1-4-4V5"/><path d="m4.5 9.5 4.5-5 4.5 5"/></svg>
+        </button>
+        <button type="button" class="menu-btn" id="thread-home-btn" onclick="goHome()" aria-label="Home">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z"/></svg>
+        </button>
+      </div></div>
+    </nav>
   </section>
 
   <section class="screen" id="screen-usage">
@@ -2132,16 +2030,17 @@ html.kb-open .composer {
         <span>Quotas</span>
       </button>
     </div>
-    <button type="button" class="tab-fab" onclick="openNewModal()" aria-label="New thread">
+    <button type="button" class="tab-fab" onclick="openNewThread()" aria-label="New thread">
       <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
     </button>
   </nav>
 </div>
 
-<div class="sheet-bg" id="new-sheet" onclick="if(event.target===this)closeNewModal()">
+${LIGHTBOX_HTML}
+<div class="sheet-bg" id="folder-sheet" onclick="if(event.target===this)closeFolders()">
   <div class="sheet">
-    <h3>New thread</h3>
-    <div class="new-picker" id="new-picker"></div>
+    <h3>Folder</h3>
+    <div id="folder-list" class="model-list folder-list" role="radiogroup" aria-label="Folder"></div>
   </div>
 </div>
 
@@ -2149,8 +2048,7 @@ html.kb-open .composer {
   <div class="sheet">
     <h3>Model &amp; reasoning</h3>
     <div class="field">
-      <label>Model</label>
-      <select id="edit-model"></select>
+      <div id="edit-model" class="model-list" role="radiogroup" aria-label="Model"></div>
     </div>
     <div class="field">
       <label>Reasoning</label>
@@ -2190,6 +2088,9 @@ let filter = 'all';
 let tab = 'threads';
 let openItem = null;
 let threadParents = [];
+// How many of threadParents were never shown, because the subthread was opened straight from the list.
+let unseenParents = 0;
+let threadLayers = [];
 let activeChildren = [];
 let lastSubagentMarkup = '';
 let lastBackgroundMarkup = '';
@@ -2199,7 +2100,6 @@ let chatSupported = false;
 let pendingEcho = [];
 let lastChatBusy = false;
 let lastChatPendingSession = false;
-let sendingPrompt = false;
 let managingThread = false;
 let attachments = [];
 let voice = null;
@@ -2279,45 +2179,22 @@ const LOGOS = {
 };
 let lastUsageData = null;
 let lastUsageAt = 0;
-let startingProvider = null;
 
-const MODEL_CATALOG = {
-  claude: {
-    name: 'Claude',
-    models: [
-      { id: 'opus', label: 'Opus 5.5' },
-      { id: 'fable', label: 'Fable' },
-      { id: 'sonnet', label: 'Sonnet 5.5' },
-      { id: 'haiku', label: 'Haiku' },
-    ],
-    efforts: ['low', 'medium', 'high', 'max'],
-    defaultModel: 'opus',
-    defaultEffort: 'high',
-  },
-  codex: {
-    name: 'Codex',
-    models: [
-      { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol' },
-      { id: 'gpt-5.4', label: 'GPT-5.4' },
-      { id: 'o3', label: 'o3' },
-    ],
-    efforts: ['low', 'medium', 'high', 'xhigh'],
-    defaultModel: 'gpt-6.2-sol',
-    defaultEffort: 'high',
-  },
-  agy: {
-    name: 'Antigravity',
-    models: [
-      { id: 'gemini-4-neon', label: 'Gemini 4 Neon' },
-      { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon' },
-      { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
-    ],
-    efforts: ['low', 'medium', 'high', 'xhigh'],
-    defaultModel: 'gemini-4-neon',
-    defaultEffort: 'high',
-  },
-};
-let selectedNewEffort = 'high';
+let MODEL_CATALOG = __MODEL_CATALOG__;
+
+async function refreshModelCatalog(onChange) {
+  try {
+    const r = await fetch('/api/models');
+    if (!r.ok) return;
+    const next = await r.json();
+    if (JSON.stringify(next) === JSON.stringify(MODEL_CATALOG)) return;
+    MODEL_CATALOG = next;
+    onChange();
+  } catch {
+    // Offline: keep the list the page was loaded with.
+  }
+}
+
 let selectedEditEffort = 'high';
 const CHEV = '<svg class="chev" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>';
 const COPY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
@@ -2338,6 +2215,12 @@ const keysBtn = document.getElementById('keys-btn');
 const jumpBtn = document.getElementById('jump-btn');
 const promptEl = document.getElementById('prompt');
 
+${LIGHTBOX_JS}
+${MOTION_JS}
+${QUEUE_JS}
+${NEW_THREAD_JS}
+${RECENT_JS}
+${SEARCH_JS}
 function esc(s) {
   return String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 }
@@ -2576,7 +2459,10 @@ function renderMdLite(text) {
 
 window.setTab = (name) => {
   if (openItem) closeThread({ toOverview: true });
+  const changed = tab !== name;
+  if (changed) closeSearch();
   tab = name;
+  document.getElementById('search-btn').hidden = name !== 'threads';
   document.getElementById('nav-title').textContent = name === 'usage' ? 'Quotas' : 'Agent Hub';
   for (const el of document.querySelectorAll('.screen')) {
     el.classList.toggle('active', el.id === 'screen-' + name);
@@ -2587,6 +2473,7 @@ window.setTab = (name) => {
     el.classList.toggle('active', el.dataset.tab === name);
   }
   syncProjectGroupBtn();
+  if (changed) animateTab(name);
   if (name === 'usage') fetchUsage(false);
 };
 
@@ -2599,57 +2486,8 @@ window.setFilter = (f) => {
   renderThreads();
 };
 
-function renderThreadGroup(s, idx) {
-  const kids = (s.children || []).map((item, index) => ({ item, index })).filter(({ item }) => item.kind !== 'task');
-  const isLive = s.status === 'active';
-  const unread = isThreadUnread(s);
-  const subParts = [];
-  if (s.queuedCount > 0) subParts.push(s.queuedCount + ' queued');
-  if (s.modelLabel) subParts.push(s.modelLabel);
-  if (s.lastLine) subParts.push(s.lastLine);
-  else if (s.cwd) subParts.push(s.cwd);
-  const sub = subParts.join(' · ');
-
-  const canClose = ['claude', 'codex', 'agy'].includes(s.provider) && Boolean(s.tmuxName);
-  const revealed = canClose && s.tmuxName === revealedClose;
-  const closing = canClose && s.tmuxName === closingRow;
-  const swipeAttributes = canClose ? ' data-close="' + esc(s.tmuxName) + '"' : '';
-  const closeAction = canClose ? '<button type="button" class="row-swipe-action" data-close-idx="' + idx + '"' +
-    (revealed ? '' : ' inert') + (closing ? ' disabled' : '') + '>' +
-    (closing ? 'Closing …' : 'Close session') + '</button>' : '';
-  let out = '<div class="thread-group"><div class="row-swipe"' + swipeAttributes + (revealed ? ' data-revealed' : '') + '>' +
-    closeAction +
-    '<button class="row' + (unread ? ' unread' : '') + '" data-idx="' + idx + '" data-child="-1">' +
-    '<i class="unread-dot"></i>' +
-    logoHtml(s.provider, isLive) +
-    '<div class="row-main">' +
-      '<div class="row-top"><span class="row-title">' + esc(s.title) + '</span>' +
-      (s.working ? WORKING : '') +
-      (isLive ? '' : '<span class="row-time">' + ago(s.updatedAtMs) + '</span>') + '</div>' +
-      (sub ? '<div class="row-sub">' + esc(sub) + '</div>' : '') +
-    '</div>' + CHEV + '</button></div>';
-
-  if (kids.length) {
-    out += '<div class="sub-list">';
-    for (const { item: k, index } of kids) {
-      const kUnread = isThreadUnread(k);
-      const dotCls = k.status === 'active' ? 'dot live' : 'dot';
-      const kSub = [k.modelLabel, k.lastLine].filter(Boolean).join(' · ');
-      out += '<button class="sub-row' + (kUnread ? ' unread' : '') + '" data-idx="' + idx + '" data-child="' + index + '">' +
-        (LOGOS[k.provider] ? '<span class="sub-logo' + (k.status === 'active' ? ' live' : '') + '"><img src="' + LOGOS[k.provider] + '" alt=""></span>' : '<i class="' + dotCls + '"></i>') +
-        '<div class="sub-main"><div class="sub-title">' + esc(k.title) + '</div>' +
-        (kSub ? '<div class="sub-sub">' + esc(kSub) + '</div>' : '') +
-        '</div>' + (k.status === 'active' ? WORKING : '') +
-        (k.status === 'active' ? '' : '<span class="row-time">' + ago(k.updatedAtMs) + '</span>') + CHEV + '</button>';
-    }
-    out += '</div>';
-  }
-  out += '</div>';
-  return out;
-}
-
 let groupByProject = localStorage.getItem('ah_group_by_project') === '1';
-let recentOpen = localStorage.getItem('ah_recent_open') === '1';
+let recentOpen = false;
 let collapsedLanes = new Set();
 let sectionAnimUntil = 0;
 try {
@@ -2676,7 +2514,6 @@ function toggleLaneCollapse(laneKey, btnEl) {
   if (laneKey === 'recent') {
     recentOpen = !recentOpen;
     nextCollapsed = !recentOpen;
-    try { localStorage.setItem('ah_recent_open', recentOpen ? '1' : '0'); } catch {}
   } else {
     if (collapsedLanes.has(laneKey)) {
       collapsedLanes.delete(laneKey);
@@ -2691,6 +2528,7 @@ function toggleLaneCollapse(laneKey, btnEl) {
   if (section) {
     sectionAnimUntil = Date.now() + 260;
     section.classList.toggle('collapsed', nextCollapsed);
+    if (laneKey === 'recent') section.querySelector('.tb-sec-body').inert = nextCollapsed;
     btnEl.setAttribute('aria-expanded', nextCollapsed ? 'false' : 'true');
   } else {
     renderThreads();
@@ -2848,7 +2686,7 @@ function renderActiveRow(s, idx) {
     shipLines.push('<div class="tb-row-ship"><span class="tb-queued-pill">' + s.queuedCount + ' queued</span></div>');
   }
 
-  let out = '<div class="thread-group"><div class="row-swipe"' + swipeAttributes + (revealed ? ' data-revealed' : '') + '>' +
+  let out = '<div class="thread-group" data-key="' + esc(s.provider + ':' + s.id) + '"><div class="row-swipe"' + swipeAttributes + (revealed ? ' data-revealed' : '') + '>' +
     closeAction +
     '<div class="row tb-row' + (unread ? ' unread' : '') + '" role="button" tabindex="0" data-idx="' + idx + '" data-child="-1">' +
       '<i class="unread-dot"></i>' +
@@ -2896,6 +2734,11 @@ function renderThreads() {
     badge.classList.toggle('show', totalUnread > 0);
   }
 
+  if (searchQuery()) {
+    setThreadsHtml(searchHtml());
+    return;
+  }
+
   const filtered = threads.filter((s) => filter === 'hidden' ? s.hidden : !s.hidden && (filter === 'all' || s.provider === filter));
   const activeList = filtered.filter((s) => s.status === 'active');
   const recentList = filtered.filter((s) => s.status !== 'active');
@@ -2930,7 +2773,7 @@ function renderThreads() {
       const isCollapsed = collapsedLanes.has(lane.key);
       const colCls = isCollapsed ? ' collapsed' : '';
       html += '<section class="tb-section' + colCls + '">' +
-        '<button type="button" class="tb-sec-head" data-lane-toggle="' + esc(lane.key) + '" aria-expanded="' + (isCollapsed ? 'false' : 'true') + '">' +
+        '<button type="button" class="tb-sec-head" data-key="lane:' + esc(lane.key) + '" data-lane-toggle="' + esc(lane.key) + '" aria-expanded="' + (isCollapsed ? 'false' : 'true') + '">' +
           linearStatusIconHtml(lane) +
           '<span class="tb-sec-title">' + esc(lane.title) + '</span>' +
           '<span class="tb-sec-count">' + lane.items.length + '</span>' +
@@ -2964,23 +2807,11 @@ function renderThreads() {
     }
   }
 
-  if (recentList.length) {
-    const recentCollapsed = !recentOpen && activeList.length > 0;
-    const recentIcon = '<span class="tb-status-icon" style="color:var(--text-3)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.8"/><polyline points="8 4.8 8 8.2 10.3 9.6"/></svg></span>';
-    html += '<section class="tb-section' + (recentCollapsed ? ' collapsed' : '') + '">' +
-      '<button type="button" class="tb-sec-head" data-lane-toggle="recent" aria-expanded="' + (recentCollapsed ? 'false' : 'true') + '">' +
-        recentIcon +
-        '<span class="tb-sec-title">Recent</span>' +
-        '<span class="tb-sec-count">' + recentList.length + '</span>' +
-        '<svg class="tb-sec-chev" viewBox="0 0 16 16"><polyline points="4 6 8 10 12 6"/></svg>' +
-      '</button><div class="tb-sec-body"><div class="tb-sec-clip">';
-    for (const s of recentList) html += renderThreadGroup(s, threads.indexOf(s));
-    html += '</div></div></section>';
-  }
+  html += recentSectionHtml(recentList);
   if (!activeList.length && !recentList.length) {
     html = '<div class="empty-msg">No threads yet.</div>';
   }
-  threadsBody.innerHTML = html;
+  setThreadsHtml(html);
 }
 
 threadsBody.addEventListener('click', (e) => {
@@ -3014,7 +2845,7 @@ threadsBody.addEventListener('click', (e) => {
     openThread(parent);
     return;
   }
-  openThread(target, childIdx >= 0 ? [parent] : []);
+  openThread(target, childIdx >= 0 ? [parent] : [], { unseen: childIdx >= 0 ? 1 : 0 });
 });
 
 function revealCloseAction(wrapper) {
@@ -3140,6 +2971,7 @@ function applyViewMode() {
 window.toggleViewMode = () => {
   viewMode = viewMode === 'chat' ? 'raw' : 'chat';
   applyViewMode();
+  animate(activeScroller(), [{ opacity: 0, transform: 'scale(0.985)' }, { opacity: 1, transform: 'none' }], 260);
   scrollToBottom(true);
 };
 
@@ -3213,7 +3045,7 @@ window.manageThread = async (action, item = openItem) => {
     });
     const result = await response.json();
     if (!response.ok || !result.ok) throw new Error(result.error || 'Could not update thread.');
-    if (openItem === item) closeThread({ refresh: false });
+    if (openItem === item) slideThreadAway(() => closeThread({ refresh: false }));
     if (closing && !fromDetail) revealedClose = null;
     if (action === 'show' && filter === 'hidden') setFilter('all');
     await fetchThreads(true);
@@ -3316,17 +3148,35 @@ window.openSubChild = (idx) => {
     applyViewMode();
     return;
   }
-  openThread(ch, [...threadParents, openItem]);
+  pushThreadLayer();
+  openThread(ch, [...threadParents, { ...openItem, children: activeChildren }], { unseen: unseenParents });
 };
 
-async function openThread(item, parents = []) {
+// Leaves a still copy of this thread under the subthread, so swiping back reveals it, and keeps what is
+// needed to show it again without loading.
+function pushThreadLayer() {
+  const layer = copyThreadScreen('thread-layer');
+  const chat = layer.querySelector('#chat-stream');
+  const scrollTop = chatEl.scrollTop;
+  threadLayers.push({ layer, chat, scrollTop, autoFollow, viewMode, codexHistory, messageCopyTexts });
+}
+
+function trimThreadLayers(depth) {
+  while (threadLayers.length > depth) threadLayers.pop().layer.remove();
+}
+
+async function openThread(item, parents = [], { unseen = 0, restore = null, still = false } = {}) {
   if (voice) cancelDictation();
   stopLive();
+  resetQueueDock();
+  keepUnsentText();
   threadParents = parents;
+  unseenParents = unseen;
+  trimThreadLayers(parents.length - unseen);
   const parent = parents.at(-1);
   openItem = { ...item };
   const current = openItem;
-  codexHistory = null;
+  codexHistory = restore?.codexHistory || null;
   renderThreads();
   activeChildren = Array.isArray(item.children) ? item.children : [];
   pendingEcho = [];
@@ -3336,21 +3186,21 @@ async function openThread(item, parents = []) {
   lastChatPendingSession = false;
   clearAttachment();
   lastChatSig = '';
-  autoFollow = true;
+  lastBaseSig = '';
+  autoFollow = restore ? restore.autoFollow : true;
+  showUnsentText(item);
   restoreVoiceDraftIfAny(item);
 
   const thEl = document.getElementById('screen-thread');
-  thEl.classList.remove('swiping', 'animating');
   thEl.style.transform = '';
+  thEl.classList.remove('composing');
+  thEl.classList.toggle('draft', Boolean(item.draft));
   thEl.classList.add('active');
 
   const parentTitle = document.getElementById('thread-parent-title');
   parentTitle.hidden = !parent;
-  parentTitle.textContent = parent ? parent.title || 'Parent thread' : '';
-  document.getElementById('thread-nav').toggleAttribute('data-subthread', Boolean(parent));
-  document.getElementById('thread-back').setAttribute('aria-label', parent
-    ? 'Back to ' + parentTitle.textContent
-    : 'Back to threads');
+  parentTitle.textContent = parent ? parent.title || 'Main thread' : '';
+  document.getElementById('thread-main-btn').hidden = !parent;
   document.getElementById('th-title').textContent = item.title;
   document.getElementById('thread-action-btn').hidden = Boolean(parent) || !['claude', 'codex', 'agy'].includes(item.provider);
   updateThreadModelHeader(item);
@@ -3365,12 +3215,24 @@ async function openThread(item, parents = []) {
   document.getElementById('keys-row').classList.remove('open');
   renderSubagentStrip(activeChildren);
 
-  chatEl.innerHTML = '<div class="empty-msg">Loading...</div>';
+  if (restore) {
+    chatEl.replaceChildren(...restore.chat.childNodes);
+    messageCopyTexts = restore.messageCopyTexts;
+  } else if (item.draft) {
+    lastChatPendingSession = true;
+    showDraft();
+  } else {
+    chatEl.innerHTML = SKELETON;
+  }
   consoleEl.textContent = 'Connecting...';
 
   chatSupported = ['claude', 'codex', 'agy'].includes(item.provider);
   viewMode = chatSupported ? 'chat' : 'raw';
+  if (restore) viewMode = restore.viewMode;
   applyViewMode();
+  if (restore) chatEl.scrollTop = restore.scrollTop;
+  else if (item.draft) void raiseDraft();
+  else if (!still) void slideThreadIn();
 
   if (chatSupported) {
     await pollThreadChat();
@@ -3383,15 +3245,18 @@ window.closeThread = ({ toOverview = false, refresh = true } = {}) => {
   if (voice) cancelDictation();
   closeThreadActions();
   const thEl = document.getElementById('screen-thread');
-  thEl.classList.remove('swiping', 'animating');
   thEl.style.transform = '';
-  if (!toOverview && threadParents.length) {
-    openThread(threadParents.at(-1), threadParents.slice(0, -1));
+  if (!toOverview && threadParents.length > unseenParents) {
+    openThread(threadParents.at(-1), threadParents.slice(0, -1), { unseen: unseenParents, restore: threadLayers.at(-1) });
     return;
   }
   stopLive();
+  resetQueueDock();
+  keepUnsentText();
   openItem = null;
   threadParents = [];
+  unseenParents = 0;
+  trimThreadLayers(0);
   activeChildren = [];
   pendingEcho = [];
   sendingQueuedState = null;
@@ -3402,85 +3267,6 @@ window.closeThread = ({ toOverview = false, refresh = true } = {}) => {
   thEl.classList.remove('active');
   if (refresh) fetchThreads(false);
 };
-
-(function setupNavGestures() {
-  const thEl = document.getElementById('screen-thread');
-  let tx = 0, ty = 0, t0 = 0, mode = null, dx = 0, closing = false;
-
-  function resetSwipe() {
-    mode = null;
-    dx = 0;
-    thEl.classList.remove('swiping', 'animating');
-    thEl.style.transform = '';
-  }
-
-  thEl.addEventListener('touchstart', (e) => {
-    if (!openItem || closing || e.touches.length !== 1) return;
-    const x = e.touches[0].clientX;
-    if (x > 34) { mode = null; return; }
-    tx = x;
-    ty = e.touches[0].clientY;
-    t0 = Date.now();
-    dx = 0;
-    mode = 'edge';
-  }, { passive: true });
-
-  thEl.addEventListener('touchmove', (e) => {
-    if (!mode || !openItem || closing || e.touches.length !== 1) return;
-    const curX = e.touches[0].clientX - tx;
-    const curY = e.touches[0].clientY - ty;
-    if (mode === 'edge') {
-      if (Math.abs(curY) > 16 && Math.abs(curY) > curX) {
-        resetSwipe();
-        return;
-      }
-      if (curX > 8) mode = 'active';
-      else return;
-    }
-    e.preventDefault();
-    dx = Math.max(0, Math.min(window.innerWidth, curX));
-    thEl.classList.add('swiping');
-    thEl.classList.remove('animating');
-    thEl.style.transform = 'translate3d(' + dx + 'px, 0, 0)';
-  }, { passive: false });
-
-  thEl.addEventListener('touchcancel', resetSwipe, { passive: true });
-
-  thEl.addEventListener('touchend', () => {
-    if (mode !== 'active') { resetSwipe(); return; }
-    mode = null;
-    const dt = Math.max(1, Date.now() - t0);
-    const velocity = dx / dt;
-    const shouldClose = dx > Math.min(110, window.innerWidth * 0.28) || (dx > 40 && velocity > 0.35);
-    thEl.classList.add('animating');
-    if (shouldClose) {
-      closing = true;
-      thEl.style.transform = 'translate3d(' + window.innerWidth + 'px, 0, 0)';
-      setTimeout(() => {
-        closing = false;
-        closeThread();
-      }, 200);
-    } else {
-      thEl.style.transform = 'translate3d(0, 0, 0)';
-      setTimeout(resetSwipe, 210);
-    }
-  }, { passive: true });
-
-  // Swipe down on sheets to dismiss
-  for (const [sel, fnName] of [['#new-sheet .sheet', 'closeNewModal'], ['#model-sheet .sheet', 'closeModelModal']]) {
-    const sheet = document.querySelector(sel);
-    if (!sheet) continue;
-    let shY = 0;
-    sheet.addEventListener('touchstart', (e) => {
-      if (e.touches.length === 1) shY = e.touches[0].clientY;
-    }, { passive: true });
-    sheet.addEventListener('touchend', (e) => {
-      if (e.changedTouches.length && e.changedTouches[0].clientY - shY > 70 && typeof window[fnName] === 'function') {
-        window[fnName]();
-      }
-    }, { passive: true });
-  }
-})();
 
 window.loadOlderCodexHistory = async () => {
   const state = codexHistory;
@@ -3512,7 +3298,7 @@ window.loadOlderCodexHistory = async () => {
 };
 
 async function pollThreadChat() {
-  if (!openItem || !['claude', 'codex', 'agy'].includes(openItem.provider) || chatPollInFlight) return;
+  if (!openItem || openItem.draft || !['claude', 'codex', 'agy'].includes(openItem.provider) || chatPollInFlight) return;
   const item = openItem;
   chatPollInFlight = true;
   try {
@@ -3526,10 +3312,13 @@ async function pollThreadChat() {
     const r = await fetch('/api/threads/chat?' + q.toString());
     if (!r.ok) return;
     const data = await r.json();
+    // Rebuilding the chat while the screen moves would make it stutter.
+    if (navAnimation) await navAnimation;
     if (openItem !== item) return;
     if (data.tmuxName && openItem) openItem.tmuxName = data.tmuxName;
-    if (data.sessionId && openItem && (!openItem.id || String(openItem.id).startsWith('tmux:'))) {
+    if (data.sessionId && openItem && (!openItem.id || data.continued || String(openItem.id).startsWith('tmux:'))) {
       openItem.id = data.sessionId;
+      if (data.continued) openItem.filePath = '';
     }
     if (data.title && openItem && data.title !== openItem.title) {
       openItem.title = data.title;
@@ -3568,6 +3357,8 @@ async function pollThreadChat() {
         else msgs.push({ role: 'assistant', tools: data.latestTools });
       }
     }
+    queueBlock = data.outboxBlock || '';
+    applyOutbox(data.outbox, item);
     const serverQueued = Array.isArray(data.queued) ? data.queued : [];
     const normQ = (s) => String(s || '').replace(/\\s+/g, ' ').replace(/(?:\\.{3}|…)\\s*$/, '').trim().toLowerCase();
     const matchQ = (a, b) => {
@@ -3800,7 +3591,7 @@ function formatElapsedText(startMs) {
     const activeLiveLabel = activeLiveStep ? activeLiveStep.label : '';
     const stableLiveCount = activeLiveStep ? liveGroups.length - 1 : liveGroups.length;
 
-    const msgSig = msgs.map((m) => (m.role === 'user' ? 'u' : 'a') + ':' + (m.text ? m.text.length : 0) + ':' + (m.tools ? m.tools.length : 0)).join(',');
+    const msgSig = msgs.map((m) => (m.role === 'user' ? 'u' : 'a') + ':' + (m.text ? m.text.length : 0) + ':' + (m.tools ? m.tools.length : 0) + ':' + (m.images ? m.images.length : 0)).join(',');
     const baseSig = JSON.stringify([
       msgSig,
       lastMsg?.position,
@@ -3888,12 +3679,15 @@ function formatElapsedText(startMs) {
       const m = msgs[mi];
       const hideTailTools = tailToolsClaimed && mi === msgs.length - 1;
       const tools = !hideTailTools && Array.isArray(m.tools) ? m.tools : [];
-      if (!m.text && !tools.length) continue;
+      const images = messageImagesHtml(m.images, m.position ?? mi);
+      if (!m.text && !tools.length && !images) continue;
+      const text = messageText(m);
       const position = Number.isInteger(m.position) ? ' data-history-position="' + m.position + '"' : '';
       html += '<div class="msg ' + m.role + '"' + position + '>';
-      if (m.text) {
-        html += '<div class="msg-bubble">' + renderMdLite(m.text) + '</div>';
+      if (text) {
+        html += '<div class="msg-bubble">' + renderMdLite(text) + '</div>';
       }
+      html += images;
       if (tools.length) {
         const groups = groupToolCalls(tools);
         const summary = summarizeToolGroups(groups);
@@ -3904,8 +3698,8 @@ function formatElapsedText(startMs) {
           CHEV +
           '</summary><div class="tool-items">' + renderToolStepsList(tools) + '</div></details>';
       }
-      if (m.text) {
-        html += copyButtonHtml(m.text);
+      if (text) {
+        html += copyButtonHtml(text);
       }
       html += '</div>';
     }
@@ -4017,7 +3811,9 @@ function formatElapsedText(startMs) {
       }
       html += '</div>';
     }
-    chatEl.innerHTML = html || '<div class="empty-msg">No messages yet.</div>';
+    const before = chatSnapshot();
+    setChatHtml(html || '<div class="empty-msg">No messages yet.</div>');
+    animateChatChange(before);
     if (activeCustomPromptIdx !== null) {
       const customInp = document.getElementById('prompt-custom-input');
       if (customInp) customInp.focus();
@@ -4250,7 +4046,7 @@ window.sendLiteral = async (text) => {
   await fetch('/api/threads/send', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ tmuxName: openItem.tmuxName, provider: openItem.provider, sessionId: openItem.id, cwd: openItem.rawCwd, title: openItem.title, text, enter: true }),
+    body: JSON.stringify({ tmuxName: openItem.tmuxName, provider: openItem.provider, sessionId: openItem.id, cwd: openItem.rawCwd, title: openItem.title, text, enter: true, direct: true }),
   });
 };
 
@@ -4704,11 +4500,45 @@ function stopKeepAwake() {
   }
 }
 
+// iOS forgets the microphone permission of home screen apps as soon as the microphone is let go, and asks again.
+// Keeping it, silenced, for a while after a recording avoids that.
+const MIC_HOLD_MS = 10 * 60_000;
+let heldMic = null;
+let heldMicTimer = null;
+
+function releaseMic() {
+  clearTimeout(heldMicTimer);
+  for (const track of heldMic?.getTracks() || []) track.stop();
+  heldMic = null;
+}
+
+function holdMic(stream) {
+  if (heldMic !== stream) releaseMic();
+  clearTimeout(heldMicTimer);
+  heldMic = stream;
+  for (const track of stream.getTracks()) track.enabled = false;
+  heldMicTimer = setTimeout(releaseMic, MIC_HOLD_MS);
+}
+
+async function openMic() {
+  const stream = heldMic;
+  const usable = stream?.getAudioTracks().some((track) => track.readyState === 'live' && !track.muted);
+  if (!usable) {
+    releaseMic();
+    return navigator.mediaDevices.getUserMedia({ audio: true });
+  }
+  clearTimeout(heldMicTimer);
+  heldMic = null;
+  for (const track of stream.getTracks()) track.enabled = true;
+  return stream;
+}
+
 function stopVoiceCapture(session) {
   clearInterval(session.clock);
   stopWaveAnim();
   stopKeepAwake();
-  for (const track of session.stream?.getTracks() || []) track.stop();
+  if (session.stream) holdMic(session.stream);
+  session.stream = null;
 }
 
 function preserveInterruptedRecording(session) {
@@ -4970,7 +4800,7 @@ function startVoiceClock(session) {
 }
 
 async function beginDictation(mode) {
-  if (!openItem || voice || sendingPrompt) return;
+  if (!openItem || voice) return;
   const session = {
     thread: openItem,
     phase: 'opening',
@@ -4993,10 +4823,11 @@ async function beginDictation(mode) {
     return;
   }
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const stream = await openMic();
     session.stream = stream;
     if (voice !== session) {
-      for (const track of stream.getTracks()) track.stop();
+      holdMic(stream);
+      session.stream = null;
       stopKeepAwake();
       return;
     }
@@ -5069,7 +4900,7 @@ async function beginDictation(mode) {
   }
 
   mic.addEventListener('pointerdown', (event) => {
-    if (!event.isPrimary || event.button !== 0 || voice || !openItem || sendingPrompt) return;
+    if (!event.isPrimary || event.button !== 0 || voice || !openItem) return;
     event.preventDefault();
     micGesture = { pointer: event.pointerId, x: event.clientX, y: event.clientY, start: performance.now(), intent: null };
     try { mic.setPointerCapture(event.pointerId); } catch {}
@@ -5115,7 +4946,10 @@ async function beginDictation(mode) {
   mic.addEventListener('lostpointercapture', endInterruptedGesture);
 })();
 
+let shownAttachments = 0;
 function renderAttachments() {
+  const shownBefore = shownAttachments;
+  shownAttachments = attachments.length;
   const host = document.getElementById('attach-preview');
   document.getElementById('send-button').disabled = attachments.some((entry) => !entry.path);
   if (!host) return;
@@ -5129,7 +4963,7 @@ function renderAttachments() {
     const a = attachments[i];
     const preview = a.thumbUrl ? '<img src="' + esc(a.thumbUrl) + '" alt="">' :
       '<span class="attachment-file-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M13 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9l-6-6Zm0 0v6h6M8 13h8m-8 4h8"/></svg></span>';
-    html += '<div class="attach-item">' +
+    html += '<div class="attach-item' + (i >= shownBefore ? ' new' : '') + '">' +
       preview +
       '<span>' + esc(a.label) + '</span>' +
       '<button type="button" class="attach-remove" onclick="removeAttachment(' + i + ')" aria-label="Remove attachment">✕</button>' +
@@ -5268,44 +5102,8 @@ document.addEventListener('paste', (e) => {
   });
 })();
 
-async function sendThreadMessage(item, text) {
-  const sendAsQueued = openItem === item && lastChatBusy;
-  const response = await fetch('/api/threads/send', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ tmuxName: item.tmuxName, provider: item.provider, sessionId: item.id, cwd: item.rawCwd, title: item.title, text, enter: true, busy: sendAsQueued }),
-  });
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok || !result.ok) throw new Error(result.error || 'Could not send message.');
-  if (result.tmuxName) item.tmuxName = result.tmuxName;
-  if (openItem === item && chatSupported && viewMode === 'chat') {
-    const empty = chatEl.querySelector('.empty-msg');
-    if (empty) empty.remove();
-    pendingEcho.push({ text, state: sendAsQueued ? 'queued' : 'sending' });
-    lastChatSig = '';
-    if (sendAsQueued) {
-      const bubble = document.createElement('div');
-      bubble.className = 'queue-block';
-      bubble.innerHTML = '<div class="queue-head"><span>Queued</span></div><div class="msg-bubble queued">' + renderMdLite(text) + '</div>';
-      chatEl.appendChild(bubble);
-    } else {
-      const msg = document.createElement('div');
-      msg.className = 'msg user sending';
-      msg.innerHTML = '<div class="msg-bubble">' + renderMdLite(text) + '</div>';
-      chatEl.appendChild(msg);
-      const status = document.createElement('div');
-      status.className = 'work-card';
-      const label = lastChatPendingSession ? 'Starting session …' : 'Sending …';
-      status.innerHTML = '<div class="work-top"><i class="dot live"></i><span>' + label + '</span></div>';
-      chatEl.appendChild(status);
-    }
-    scrollToBottom(true);
-    scheduleChatPoll(350);
-  }
-}
-
 window.sendPrompt = async () => {
-  if (!openItem || sendingPrompt || (voice && voice.phase !== 'drafted') || attachments.some((entry) => !entry.path)) return;
+  if (!openItem || (voice && voice.phase !== 'drafted') || attachments.some((entry) => !entry.path)) return;
   if (voice) cancelDictation();
   const item = openItem;
   const draft = promptEl.value;
@@ -5316,23 +5114,24 @@ window.sendPrompt = async () => {
   }).join('\\n');
   const text = [draft.trim(), attachmentLines].filter(Boolean).join('\\n\\n');
   if (!text) return;
-  sendingPrompt = true;
-  try {
-    await sendThreadMessage(item, text);
-  } catch (err) {
-    alert(err.message || 'Could not send message.');
-    return;
-  } finally {
-    sendingPrompt = false;
-  }
-  if (openItem !== item) return;
-  if (promptEl.value === draft) {
-    promptEl.value = '';
-    promptEl.style.height = 'auto';
-  }
   for (const attachment of readyAttachments) {
     const index = attachments.indexOf(attachment);
     if (index >= 0) removeAttachment(index);
+  }
+  if (queueEdit) {
+    saveQueueEdit(text);
+    return;
+  }
+  promptEl.value = '';
+  promptEl.style.height = 'auto';
+  try {
+    await sendThreadMessage(item, text);
+  } catch (err) {
+    if (openItem === item) {
+      promptEl.value = [text, promptEl.value].filter(Boolean).join('\\n\\n');
+      autoSizePrompt();
+    }
+    alert(err.message || 'Could not send message.');
   }
 };
 
@@ -5417,8 +5216,8 @@ async function fetchUsage(force = false) {
     const data = await r.json();
     lastUsageData = data;
     lastUsageAt = Date.now();
-    if (document.getElementById('new-sheet').classList.contains('open')) {
-      renderNewPicker();
+    if (openItem?.draft) {
+      updateDraft();
     }
     let html = '';
     const updatedTxt = fmtUpdatedAt(data.updatedAt);
@@ -5469,6 +5268,7 @@ async function fetchUsage(force = false) {
       }
     }
     document.getElementById('usage-body').innerHTML = html || '<div class="empty-msg">No quotas found.</div>';
+    growBars();
   } catch {}
 }
 
@@ -5531,20 +5331,30 @@ bindPullToRefresh('usage-body', 'ptr-usage', () => fetchUsage(true));
 function renderEffortSeg(containerId, efforts, active, onPick) {
   const el = document.getElementById(containerId);
   if (!el) return;
-  el.innerHTML = '';
+  const pick = (eff) => {
+    for (const b of el.querySelectorAll('button')) {
+      const isActive = b.textContent === eff;
+      b.classList.toggle('active', isActive);
+      b.setAttribute('aria-pressed', String(isActive));
+      if (!isActive) continue;
+      thumb.style.width = b.offsetWidth + 'px';
+      thumb.style.transform = 'translateX(' + b.offsetLeft + 'px)';
+      el.scrollTo({ left: b.offsetLeft - (el.clientWidth - b.offsetWidth) / 2, behavior: 'smooth' });
+    }
+  };
+  // The thumb survives a model change, so it glides to its new place.
+  const thumb = el.querySelector('.seg-thumb') || document.createElement('span');
+  thumb.className = 'seg-thumb' + (thumb.isConnected ? ' ready' : '');
+  el.replaceChildren(...(efforts.length ? [thumb] : []));
   for (const eff of efforts) {
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = eff;
-    if (eff === active) b.classList.add('active');
-    b.onclick = () => {
-      onPick(eff);
-      for (const sib of el.querySelectorAll('button')) {
-        sib.classList.toggle('active', sib.textContent === eff);
-      }
-    };
+    b.onclick = () => { onPick(eff); pick(eff); };
     el.appendChild(b);
   }
+  pick(active);
+  requestAnimationFrame(() => thumb.classList.add('ready'));
 }
 
 function updateThreadModelHeader(item) {
@@ -5559,24 +5369,53 @@ function updateThreadModelHeader(item) {
   btn.style.display = 'inline-flex';
   btn.disabled = !item.resumable;
   const label = item.modelLabel || 'Select model';
+  if (txt.textContent === label) return;
+  btn.dataset.thread = item.id;
   txt.textContent = label;
 }
 
-window.openModelModal = () => {
-  if (!openItem || !openItem.resumable) return;
-  const cat = MODEL_CATALOG[openItem.provider];
+let selectedEditModel = '';
+function renderModelSheet() {
+  const cat = openItem && MODEL_CATALOG[openItem.provider];
   if (!cat) return;
-  const sel = document.getElementById('edit-model');
-  sel.innerHTML = '';
-  for (const m of cat.models) {
-    const opt = document.createElement('option');
-    opt.value = m.id;
-    opt.textContent = m.label;
-    if (m.id === (openItem.model || cat.defaultModel)) opt.selected = true;
-    sel.appendChild(opt);
+  const current = openItem.model || cat.defaultModel;
+  const models = [...cat.models];
+  if (!models.some((m) => m.id === current)) {
+    const label = String(openItem.modelLabel || '').split(' · ')[0] || current;
+    models.unshift({ id: current, label, efforts: models[0].efforts });
   }
-  selectedEditEffort = cat.efforts.includes(openItem.effort) ? openItem.effort : cat.defaultEffort;
-  renderEffortSeg('edit-effort-seg', cat.efforts, selectedEditEffort, (v) => { selectedEditEffort = v; });
+  selectedEditModel = current;
+  const list = document.getElementById('edit-model');
+  list.replaceChildren(...models.map((m) => {
+    const option = document.createElement('button');
+    option.type = 'button';
+    option.className = 'model-option';
+    option.setAttribute('role', 'radio');
+    option.setAttribute('aria-checked', String(m.id === current));
+    option.innerHTML = '<span>' + esc(m.label) + '</span>' + CHECK_ICON;
+    option.onclick = () => {
+      selectedEditModel = m.id;
+      for (const other of list.children) other.setAttribute('aria-checked', String(other === option));
+      renderEfforts();
+    };
+    return option;
+  }));
+  selectedEditEffort = openItem.effort || cat.defaultEffort;
+  const renderEfforts = () => {
+    const { efforts } = models.find((m) => m.id === selectedEditModel) || models[0];
+    if (!efforts.includes(selectedEditEffort)) {
+      selectedEditEffort = efforts.includes(cat.defaultEffort) ? cat.defaultEffort : (efforts[0] || '');
+    }
+    renderEffortSeg('edit-effort-seg', efforts, selectedEditEffort, (v) => { selectedEditEffort = v; });
+  };
+  renderEfforts();
+}
+
+window.openModelModal = () => {
+  if (!openItem || !openItem.resumable || !MODEL_CATALOG[openItem.provider]) return;
+  renderModelSheet();
+  if (openItem.draft) promptEl.blur();
+  void refreshModelCatalog(renderModelSheet);
   document.getElementById('model-sheet').classList.add('open');
 };
 
@@ -5584,8 +5423,14 @@ window.closeModelModal = () => document.getElementById('model-sheet').classList.
 
 window.applyThreadModel = async () => {
   if (!openItem) return;
-  const model = document.getElementById('edit-model').value;
+  const model = selectedEditModel;
   const effort = selectedEditEffort;
+  if (openItem.draft) {
+    setDraftModel(openItem, model, effort);
+    updateDraft();
+    closeModelModal();
+    return;
+  }
   const btn = document.getElementById('apply-model-btn');
   btn.textContent = 'Switching...';
   btn.disabled = true;
@@ -5661,94 +5506,6 @@ function providerQuotaSummary(providerId) {
     sub: subParts.join(' · '),
   };
 }
-
-function renderNewPicker() {
-  const host = document.getElementById('new-picker');
-  if (!host) return;
-  let html = '';
-  for (const providerId of ['claude', 'codex', 'agy']) {
-    const cat = MODEL_CATALOG[providerId];
-    const defModel = cat.models.find((m) => m.id === cat.defaultModel) || cat.models[0];
-    const q = providerQuotaSummary(providerId);
-    const isBusy = startingProvider === providerId;
-    const subHtml = q.sub ? '<div class="provider-qsub">' + esc(q.sub) + '</div>' : '';
-    const quotaHtml = q.pct === null
-      ? '<div class="provider-quota"><div class="provider-qsub">Loading quota...</div></div>'
-      : '<div class="provider-quota"><div class="provider-pct ' + q.cls + '">' + esc(q.text) + '</div>' + subHtml + '</div>';
-    const barHtml = q.pct === null
-      ? ''
-      : '<div class="bar-track"><div class="bar-fill ' + q.cls + '" style="width:' + q.pct + '%"></div></div>';
-    html += '<button type="button" class="provider-card' + (isBusy ? ' loading' : '') + '" onclick="startProviderSession(\\'' + providerId + '\\')">' +
-      '<div class="provider-top">' + logoHtml(providerId, false) +
-      '<div class="provider-meta"><div class="provider-name">' + esc(cat.name) + '</div>' +
-      '<div class="provider-model">' + esc(isBusy ? 'Starting...' : (defModel.label + ' · ' + cat.defaultEffort)) + '</div></div>' +
-      quotaHtml + CHEV + '</div>' + barHtml + '</button>';
-  }
-  host.innerHTML = html;
-}
-
-window.openNewModal = () => {
-  startingProvider = null;
-  renderNewPicker();
-  document.getElementById('new-sheet').classList.add('open');
-  if (!lastUsageData || Date.now() - lastUsageAt > 30_000) {
-    fetchUsage(false);
-  }
-};
-window.closeNewModal = () => {
-  startingProvider = null;
-  document.getElementById('new-sheet').classList.remove('open');
-};
-
-window.startProviderSession = async (provider) => {
-  if (startingProvider) return;
-  const cat = MODEL_CATALOG[provider];
-  if (!cat) return;
-  startingProvider = provider;
-  renderNewPicker();
-  try {
-    const r = await fetch('/api/sessions', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        provider,
-        model: cat.defaultModel,
-        effort: cat.defaultEffort,
-      }),
-    });
-    if (!r.ok) {
-      const err = await r.json().catch(() => ({}));
-      alert(err.error || 'Could not start thread');
-      startingProvider = null;
-      renderNewPicker();
-      return;
-    }
-    const res = await r.json();
-    const defModel = cat.models.find((m) => m.id === cat.defaultModel) || cat.models[0];
-    const titleLabels = { claude: 'New Claude session', codex: 'New Codex session', agy: 'New Antigravity session' };
-    closeNewModal();
-    openThread({
-      id: 'tmux:' + res.name,
-      provider,
-      kind: 'main',
-      title: titleLabels[provider] || 'New session',
-      cwd: res.cwd || '~',
-      rawCwd: res.cwd || '~',
-      status: 'active',
-      tmuxName: res.name,
-      model: cat.defaultModel,
-      effort: cat.defaultEffort,
-      modelLabel: defModel.label + ' · ' + cat.defaultEffort,
-      resumable: true,
-      children: [],
-    }, []);
-    fetchThreads(true);
-  } catch (err) {
-    alert('Could not start thread: ' + (err && err.message ? err.message : String(err)));
-    startingProvider = null;
-    renderNewPicker();
-  }
-};
 
 function urlBase64ToUint8Array(base64String) {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -5839,7 +5596,7 @@ async function openNotificationThread(href) {
   setTab('threads');
   const childId = url.searchParams.get('child');
   const child = target.children?.find((item) => item.id === childId);
-  if (child) await openThread(child, [target]);
+  if (child) await openThread(child, [target], { unseen: 1 });
   else await openThread(target);
   if (location.search) history.replaceState(null, '', location.pathname);
 }
