@@ -101,6 +101,13 @@ z() {
   fi
 }
 
+# Option+N outside an agent tab. Inside agent tabs, tmux has the same key.
+if [[ -o interactive ]]; then
+  _agent_next() { zle -I; a next < /dev/null; }
+  zle -N _agent_next
+  bindkey '^[n' _agent_next
+fi
+
 cr() { a cr "$@"; }
 xr() { a xr "$@"; }
 zr() { a zr "$@"; }

@@ -167,6 +167,9 @@ z [model] [effort]          # New Antigravity session      (e.g. `z gemini-4-neo
 cr / xr / zr [id|#|--last]  # Resume a Claude / Codex / Antigravity thread inside tmux
 faner                       # Open every running agent session in its own Ghostty tab
 
+a next                      # Go to the next agent that is waiting for you (Option+N)
+a restore [--all]           # Reopen agents lost when the Mac or Ghostty restarted
+
 a tmux (t)                  # Active tmux sessions with titles and subagents
 a kill [#|id|tmux|.]        # Kill a tmux session (omit arg for interactive picker)
 a d                         # Detach from current tmux session (keeps running in background)

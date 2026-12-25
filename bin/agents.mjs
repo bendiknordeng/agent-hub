@@ -6,7 +6,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { discoverAllMacSessions, readAgyChat, readClaudeChat, readCodexChat } from "../src/discovery.mjs";
 import { agyModelArg } from "../src/models.mjs";
-import { CAFFEINATE_BIN, dataPath, ensureDataDir } from "../src/paths.mjs";
+import { openSessionTab, showSession } from "../src/ghostty.mjs";
+import { lostSessions } from "../src/open-sessions.mjs";
+import { CAFFEINATE_BIN, PORT, dataPath, ensureDataDir } from "../src/paths.mjs";
 import {
   TMUX,
   attachTmuxSession,
@@ -437,6 +439,94 @@ function handleKill(target) {
   if (killTmuxSession(sessionName)) console.log(`Closed ${sessionName}.`);
 }
 
+function seenAtBySession() {
+  const out = spawnSync(TMUX, ["list-sessions", "-F", "#{session_name}\t#{@seen_at}"], { encoding: "utf8" }).stdout ?? "";
+  return new Map(
+    out.split("\n").filter(Boolean).map((line) => {
+      const [name, seenAt] = line.split("\t");
+      return [name, (Number(seenAt) || 0) * 1000];
+    }),
+  );
+}
+
+/** Agents with a question come first, then finished ones you have not looked at, longest wait first. */
+function waitingSessions(threads, current) {
+  const seenAt = seenAtBySession();
+  const seen = (t) => seenAt.get(t.tmuxName) ?? 0;
+  const candidates = threads.filter(
+    (t) => t.kind === "main" && !t.hidden && t.tmuxName !== current && seenAt.has(t.tmuxName),
+  );
+  const asking = candidates.filter((t) => typeof t.question === "string").sort((a, b) => seen(a) - seen(b));
+  const finished = candidates
+    .filter((t) => typeof t.question !== "string" && !t.working && t.readyAtMs > seen(t))
+    .sort((a, b) => a.readyAtMs - b.readyAtMs);
+  return [...asking, ...finished];
+}
+
+async function handleNext(args) {
+  const from = args[0] === "--from" ? args[1] : "";
+  const say = (text) => {
+    if (from) spawnSync(TMUX, ["display-message", "-d", "2500", text]);
+    else console.log(text);
+  };
+  let threads;
+  try {
+    const token = fs.readFileSync(dataPath(".token"), "utf8").trim();
+    const res = await fetch(`http://127.0.0.1:${PORT}/api/threads`, {
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) throw new Error(String(res.status));
+    threads = (await res.json()).threads;
+  } catch {
+    say("Agent Hub is not answering. Run: hub start");
+    return;
+  }
+  const next = waitingSessions(threads, from || currentTmuxSession())[0];
+  if (!next) {
+    say("No agents are waiting for you.");
+    return;
+  }
+  if (!showSession(next.tmuxName)) {
+    say("Could not open the tab in Ghostty.");
+    return;
+  }
+  spawnSync(TMUX, ["set-option", "-t", next.tmuxName, "@seen_at", String(Math.floor(Date.now() / 1000))]);
+}
+
+async function handleRestore(args) {
+  let lost = lostSessions();
+  if (lost.length === 0) {
+    console.log("No agents to restore.");
+    return;
+  }
+  const label = (s) => `${width(AGENT[s.provider], 8)} ${width(s.title, 70)} ${ago(s.lostAtMs)}`;
+  if (args[0] !== "--all") {
+    if (!process.stdout.isTTY) {
+      for (const s of lost) console.log(label(s));
+      return;
+    }
+    const ran = spawnSync(
+      "fzf",
+      ["--multi", "--reverse", "--height=60%", "--delimiter=\t", "--with-nth=1", "--sync", "--bind=start:select-all",
+        "--prompt=restore › ", "--header=Enter opens the marked agents · Tab marks or unmarks · Esc cancel"],
+      { input: lost.map((s, i) => `${label(s)}\t${i}`).join("\n"), stdio: ["pipe", "pipe", "inherit"], encoding: "utf8" },
+    );
+    const chosen = (ran.stdout ?? "").split("\n").filter(Boolean).map((line) => Number(line.split("\t")[1]));
+    lost = chosen.map((i) => lost[i]);
+  }
+  const { resumeExternalSession } = await import("../src/tmux.mjs");
+  for (const s of lost) {
+    try {
+      const { name } = resumeExternalSession({ provider: s.provider, sessionId: s.id, cwd: s.cwd, title: s.title });
+      const tab = openSessionTab(name);
+      console.log(`${paint(GREEN, "●")} ${s.title}${tab ? "" : " (running, but the tab did not open)"}`);
+    } catch (err) {
+      console.error(`${paint(YELLOW, "!")} ${s.title}: ${err.message}`);
+    }
+  }
+}
+
 function runNodeScript(scriptPath, args, fallbackName) {
   if (!fs.existsSync(scriptPath)) {
     console.error(`Could not find ${fallbackName} (${scriptPath}).`);
@@ -555,6 +645,8 @@ Resume (always backed by tmux):
 Operations & telemetry:
   a tmux (t)             active tmux sessions with titles and subagents
   a kill [#|id|tmux|.]   close a tmux session (empty = picker)
+  a next (Option+N)      go to the next agent that is waiting for you
+  a restore [--all]      reopen the agents that were lost when the Mac or Ghostty restarted
   a d                    detach from tmux (session keeps running in background)
   a hub [status|start|stop|restart|--qr]
   a awake [on|off|lid]   keep Mac awake on AC power (or with closed lid)
@@ -594,6 +686,10 @@ if (cmd === "help" || cmd === "-h" || cmd === "--help") {
   handleTmuxList();
 } else if (cmd === "kill" || cmd === "k" || cmd === "rm") {
   handleKill(rest[0]);
+} else if (cmd === "next") {
+  await handleNext(rest);
+} else if (cmd === "restore") {
+  await handleRestore(rest);
 } else if (cmd === "d" || cmd === "detach") {
   spawnSync(TMUX, ["detach-client"], { stdio: "inherit" });
 } else if (cmd === "hub" || cmd === "h") {

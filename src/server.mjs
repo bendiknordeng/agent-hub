@@ -45,6 +45,7 @@ import {
   startCompletionWatcher,
   subscriptionCount,
 } from "./push.mjs";
+import { recordOpenSessions } from "./open-sessions.mjs";
 import { lastMacInputMs } from "./presence.mjs";
 import { refreshSearchIndex, searchThreads } from "./search.mjs";
 import { liveHolders } from "./sessions.mjs";
@@ -1521,6 +1522,15 @@ server.listen(PORT, "127.0.0.1", () => {
     buildUnifiedThreads().filter((t) => t.question !== null || !(t.tmuxName && outboxContinues({ provider: t.provider, sessionId: t.id, tmuxName: t.tmuxName }))),
   );
   startOutbox(outboxHub);
+  const rememberOpenSessions = () => {
+    try {
+      recordOpenSessions(buildUnifiedThreads());
+    } catch (err) {
+      console.error(`[${new Date().toISOString()}] failed to remember open sessions: ${err.message}`);
+    }
+  };
+  setTimeout(rememberOpenSessions, 2000).unref();
+  setInterval(rememberOpenSessions, 15_000).unref();
   refreshSearchIndex();
   void refreshAgyModels();
   pruneImages();
