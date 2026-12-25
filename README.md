@@ -88,6 +88,7 @@ Most workarounds either lock you into a cloud IDE, expose sketchy tunnels to the
 | **Zero-Duplicate Guard** | Tracks live PIDs across tmux panes and external terminals so you never accidentally open two conflicting processes on the same session ID. |
 | **Private Tailscale HTTPS + QR** | `hub start` binds strictly to `127.0.0.1:4848`, activates `tailscale serve --bg`, starts a power-aware wake lock (`caffeinate -s`), and prints a scannable QR code. |
 | **iOS Home Screen PWA + Push** | Install to your iPhone Home Screen and enable VAPID Web Push notifications to get pinged when an agent finishes a turn or stops to ask you something. A thread open on the Mac still notifies the phone when nobody is using the Mac. |
+| **Dev Servers on Your Phone** | Tap the phone icon in a thread to start its project's dev server and open it on a private Tailscale address. The thread list shows what is running and how much memory it uses. A server stops by itself after 30 minutes without use, on the phone or the Mac. |
 | **Interactive Terminal Cockpit (`a`)** | Fuzzy-search every thread across all three agents with `fzf`, live pane/chat previews, one-key session closing (`Ctrl-X`), and shorthand launchers (`c opus high`, `x`, `z`). |
 | **Live Quota Radar** | Check 5-hour and weekly usage limits across Claude, Codex (including banked resets), and Antigravity — both in the mobile UI and via `model-usage` / `a u`. |
 | **Model & Reasoning Switcher** | Switch models or reasoning effort (`low` / `medium` / `high` / `xhigh` / `max`) directly from the mobile header without touching your desk. |
@@ -205,6 +206,22 @@ All runtime state and secrets are stored outside the repo in `~/.local/share/age
 | `AGENT_HUB_WHISPER_LANG` | `auto` | Whisper language code (e.g. `en`, `no`, `auto`) |
 | `AGENT_HUB_WHISPER_PROMPT` | built-in dev vocab | Custom vocabulary prompt for Whisper accuracy |
 
+### Dev Servers on Your Phone
+
+The phone icon runs the `dev` script in the project's `package.json`, in the worktree the thread works in. Agent Hub puts a private address in front of it (Tailscale ports 8445 to 8460) that only answers your own Tailscale login. A project that needs something else gets an entry in `~/.config/agent-hub/servers.json`:
+
+```json
+{
+  "projects": [
+    { "path": "~/code/shop", "command": "~/.config/agent-hub/shop-dev.sh", "keepHost": true, "process": "vite" }
+  ]
+}
+```
+
+- `command` runs in the worktree. `AGENT_HUB_PUBLIC_URL` holds the phone address, for example for sign-in callbacks.
+- `keepHost` passes the phone address on as the host name. Without it, the server sees `localhost`.
+- `process` is part of the command line of the process that serves the app. Use it when the project also starts tools with their own web pages.
+
 ### Setting Up Local Voice Dictation (Optional)
 
 ```bash
@@ -248,6 +265,8 @@ agent-hub/
 │   ├── discovery.mjs       # Multi-agent transcript & live process discovery
 │   ├── tmux.mjs            # tmux lifecycle, pane capture & queue extraction
 │   ├── sessions.mjs        # Live session-holder & duplicate-guard index
+│   ├── phone-servers.mjs   # Finds, starts & stops dev servers for the phone
+│   ├── phone-server-runner.mjs # One process per server: private address, idle stop
 │   ├── push.mjs            # VAPID Web Push & turn-completion watcher
 │   ├── thread-activity.mjs # Read/unread & notification state machine
 │   ├── transcribe.mjs      # Local ffmpeg + whisper-cli audio transcription

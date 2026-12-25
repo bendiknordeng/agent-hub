@@ -3,6 +3,7 @@ import { MOTION_CSS, MOTION_JS } from "./motion.mjs";
 import { QUEUE_CSS, QUEUE_JS } from "./queue-dock.mjs";
 import { RECENT_CSS, RECENT_JS } from "./recent.mjs";
 import { NEW_THREAD_CSS, NEW_THREAD_JS } from "./new-thread.mjs";
+import { SERVER_BUTTON_HTML, SERVER_SHEET_HTML, SERVERS_CSS, SERVERS_JS } from "./servers-ui.mjs";
 import { SEARCH_BAR_HTML, SEARCH_BUTTON_HTML, SEARCH_CSS, SEARCH_JS } from "./search-ui.mjs";
 
 export const MANIFEST = JSON.stringify({
@@ -1853,6 +1854,7 @@ ${QUEUE_CSS}
 ${NEW_THREAD_CSS}
 ${RECENT_CSS}
 ${SEARCH_CSS}
+${SERVERS_CSS}
 </style>
 </head>
 <body>
@@ -1999,6 +2001,7 @@ ${SEARCH_CSS}
           <span id="th-model-text"></span>
           <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
         </button>
+        ${SERVER_BUTTON_HTML}
         <button type="button" class="menu-btn" id="thread-action-btn" onclick="openThreadActions()" aria-label="Thread actions" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></svg>
         </button>
@@ -2060,6 +2063,8 @@ ${LIGHTBOX_HTML}
     </div>
   </div>
 </div>
+
+${SERVER_SHEET_HTML}
 
 <div class="sheet-bg" id="thread-action-sheet" onclick="if(event.target===this)closeThreadActions()">
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="thread-action-title">
@@ -2221,6 +2226,7 @@ ${QUEUE_JS}
 ${NEW_THREAD_JS}
 ${RECENT_JS}
 ${SEARCH_JS}
+${SERVERS_JS}
 function esc(s) {
   return String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 }
@@ -2807,6 +2813,7 @@ function renderThreads() {
     }
   }
 
+  html += serversSectionHtml();
   html += recentSectionHtml(recentList);
   if (!activeList.length && !recentList.length) {
     html = '<div class="empty-msg">No threads yet.</div>';
@@ -2826,6 +2833,13 @@ threadsBody.addEventListener('click', (e) => {
     const wrapper = closeAction.closest('.row-swipe[data-revealed]');
     const item = threads[Number(closeAction.dataset.closeIdx)];
     if (wrapper && item?.tmuxName === wrapper.dataset.close) void manageThread('close', item);
+    return;
+  }
+  const serverRow = e.target.closest('[data-server]');
+  if (serverRow) {
+    const server = servers.find((item) => item.id === serverRow.dataset.server);
+    if (server) openServerSheet({ id: server.id }, serverTitle(server), server);
+    void refreshServerSheet();
     return;
   }
   const btn = e.target.closest('[data-idx]');
@@ -2917,6 +2931,7 @@ async function fetchThreads(force = false) {
     const data = await r.json();
     if (rowSwipe) return;
     threads = data.threads || [];
+    servers = data.servers || [];
     if (revealedClose && !threads.some((thread) => thread.tmuxName === revealedClose)) revealedClose = null;
     renderThreads();
   } catch {}
@@ -3203,6 +3218,9 @@ async function openThread(item, parents = [], { unseen = 0, restore = null, stil
   document.getElementById('thread-main-btn').hidden = !parent;
   document.getElementById('th-title').textContent = item.title;
   document.getElementById('thread-action-btn').hidden = Boolean(parent) || !['claude', 'codex', 'agy'].includes(item.provider);
+  document.getElementById('thread-server-btn').hidden = true;
+  document.getElementById('thread-server-btn').classList.remove('serving');
+  void updateServerButton(item);
   updateThreadModelHeader(item);
   const logoEl = document.getElementById('th-logo');
   if (LOGOS[item.provider]) {

@@ -46,6 +46,7 @@ import {
   subscriptionCount,
 } from "./push.mjs";
 import { recordOpenSessions } from "./open-sessions.mjs";
+import { knownServers, listServers, publicView, serverFor, startServer, stopServer } from "./phone-servers.mjs";
 import { lastMacInputMs } from "./presence.mjs";
 import { refreshSearchIndex, searchThreads } from "./search.mjs";
 import { liveHolders } from "./sessions.mjs";
@@ -1010,8 +1011,26 @@ const server = http.createServer(async (req, res) => {
         ...thread,
         children: thread.children?.filter((item) => item.kind !== "task") || [],
       }));
-      sendJson(res, 200, { threads, presets: listPresets() });
+      sendJson(res, 200, { threads, presets: listPresets(), servers: knownServers(threads) });
       return;
+    }
+
+    if (req.method === "POST" && /^\/api\/servers\/(find|start|stop)$/.test(url.pathname)) {
+      // JSON only, so a page on another address cannot start or stop anything.
+      if (req.headers["content-type"]?.split(";")[0] !== "application/json") {
+        return sendJson(res, 415, { error: "Server actions require JSON." });
+      }
+      const body = await readBody(req);
+      const threads = buildUnifiedThreads();
+      if (url.pathname === "/api/servers/stop") {
+        await stopServer(String(body.id || ""), threads);
+        return sendJson(res, 200, { ok: true });
+      }
+      const known = body.id ? (await listServers(threads)).find((item) => item.id === body.id) : null;
+      const thread = known ? { rawCwd: known.root } : threads.find((item) => item.provider === body.provider && item.id === body.sessionId);
+      if (!thread) return sendJson(res, 200, { available: false, server: null });
+      if (url.pathname === "/api/servers/start") return sendJson(res, 200, { server: publicView(await startServer(thread, threads)) });
+      return sendJson(res, 200, serverFor(thread, await listServers(threads)));
     }
 
     if (req.method === "GET" && url.pathname === "/api/threads/search") {

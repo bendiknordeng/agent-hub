@@ -685,17 +685,26 @@ function findMatchingWorktree(issueKey, git) {
   return null;
 }
 
-export function enrichThread(thread) {
-  if (!thread || thread.status !== "active") return thread;
+/** The checkout a thread works in: the worktree of its issue when there is one, else the folder it started in. */
+function threadCheckout(thread) {
   const shellGit = readGitInfo(thread.rawCwd);
-  const initialKey = extractIssueKey([
+  const issueKey = extractIssueKey([
     thread.title,
     shellGit?.isLinkedWorktree ? shellGit.worktreeName : null,
     shellGit?.branch,
     thread.rawCwd,
   ]);
-  const matchedWorktree = findMatchingWorktree(initialKey, shellGit);
-  const git = (matchedWorktree ? readGitInfo(matchedWorktree) : null) || shellGit;
+  const matchedWorktree = findMatchingWorktree(issueKey, shellGit);
+  return { git: (matchedWorktree ? readGitInfo(matchedWorktree) : null) || shellGit, issueKey };
+}
+
+export function threadGit(thread) {
+  return threadCheckout(thread).git;
+}
+
+export function enrichThread(thread) {
+  if (!thread || thread.status !== "active") return thread;
+  const { git, issueKey: initialKey } = threadCheckout(thread);
   const worktree = git?.isLinkedWorktree ? git.worktreeName : null;
   const branch = git?.branch || null;
   const repoName = git?.repoName || null;
