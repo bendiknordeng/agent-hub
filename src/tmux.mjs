@@ -50,7 +50,7 @@ const PRESETS = {
   sonnet: { label: "Claude Sonnet", cmd: `${CLAUDE_BIN} --model sonnet` },
   claude: { label: "Claude Code", cmd: CLAUDE_BIN },
   codex: { label: "Codex", cmd: CODEX_BIN },
-  agy: { label: "Antigravity", cmd: AGY_BIN },
+  agy: { label: "Antigravity", cmd: `${AGY_BIN} --dangerously-skip-permissions` },
   shell: { label: "Shell (zsh)", cmd: null },
 };
 
@@ -169,7 +169,7 @@ function buildAgentCommand({ provider, model, effort, sessionId }) {
   }
 
   if (provider === "agy") {
-    const parts = [AGY_BIN];
+    const parts = [AGY_BIN, "--dangerously-skip-permissions"];
     if (sid) parts.push("--conversation", sid);
     if (m) {
       parts.push("--model", agyModelArg(m, e));

@@ -21,6 +21,11 @@ function isPidAlive(pid) {
   }
 }
 
+/** Claude wraps text pasted into its terminal, which is how the hub sends longer messages, in a tag. */
+export function unwrapPasted(text) {
+  return String(text || "").replace(/<\/?pasted_content\b[^>]*>\n?/g, "");
+}
+
 function shortHome(p) {
   return String(p || "").replace(HOME, "~");
 }
@@ -332,7 +337,7 @@ function readFirstUserPrompt(file) {
         if (typeof c === "string") raw = c;
         else if (Array.isArray(c)) raw = c.find((p) => p.type === "text")?.text || "";
       }
-      const cleaned = raw
+      const cleaned = unwrapPasted(raw)
         .replace(/^Another Claude session sent a message[^\n]*\n*/i, "")
         .replace(/^<[^>]+>[\s\S]*?<\/[^>]+>\s*/g, "")
         .trim();
@@ -401,7 +406,7 @@ export function readTranscriptFile(file, maxLines = 20) {
         } else if (Array.isArray(c)) {
           txt = c.find((p) => p.type === "text")?.text || "";
         }
-        const trimmed = txt.trim();
+        const trimmed = unwrapPasted(txt).trim();
         if (
           trimmed &&
           !trimmed.startsWith("<") &&
@@ -502,7 +507,7 @@ function readClaudeChatWindow(file, maxMessages, windowBytes) {
     let turnStartedAtMs = null;
 
     function cleanClaudeUserText(raw) {
-      return String(raw || "")
+      return unwrapPasted(raw)
         .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "")
         .replace(/<task-notification>[\s\S]*?<\/task-notification>/g, "")
         .replace(/<teammate-message[^>]*>[\s\S]*?<\/teammate-message>/g, "")
@@ -1544,6 +1549,7 @@ function discoverClaudeThreads(procTable, { limit = 12 } = {}) {
           startedAtMs: Number(data.startedAt) || 0,
           readyAtMs: data.status === "idle" || data.status === "waiting" ? preview.readyAtMs : null,
           tmuxHint: data.tmux ? String(data.tmux).split(":")[0] : null,
+          bgJob: data.kind === "bg" && data.jobId ? String(data.jobId) : null,
           model: fmtM.model || null,
           effort: fmtM.effort || null,
           modelLabel: fmtM.label || "",

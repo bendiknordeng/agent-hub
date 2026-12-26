@@ -3,7 +3,7 @@ import { MOTION_CSS, MOTION_JS } from "./motion.mjs";
 import { QUEUE_CSS, QUEUE_JS } from "./queue-dock.mjs";
 import { RECENT_CSS, RECENT_JS } from "./recent.mjs";
 import { NEW_THREAD_CSS, NEW_THREAD_JS } from "./new-thread.mjs";
-import { SERVER_BUTTON_HTML, SERVER_SHEET_HTML, SERVERS_CSS, SERVERS_JS } from "./servers-ui.mjs";
+import { APP_BUTTON_HTML, APP_CHAT_HTML, APP_VIEW_CSS, APP_VIEW_HTML, APP_VIEW_JS } from "./app-view.mjs";
 import { SEARCH_BAR_HTML, SEARCH_BUTTON_HTML, SEARCH_CSS, SEARCH_JS } from "./search-ui.mjs";
 
 export const MANIFEST = JSON.stringify({
@@ -1854,7 +1854,7 @@ ${QUEUE_CSS}
 ${NEW_THREAD_CSS}
 ${RECENT_CSS}
 ${SEARCH_CSS}
-${SERVERS_CSS}
+${APP_VIEW_CSS}
 </style>
 </head>
 <body>
@@ -1939,6 +1939,7 @@ ${SERVERS_CSS}
       </div>
     </section>
     <div class="composer" id="thread-dock">
+      ${APP_CHAT_HTML}
       <div class="keys" id="keys-row">
         <button class="key-chip" onclick="sendSpecial('Enter')">Enter</button>
         <button class="key-chip" onclick="sendSpecial('Escape')">Esc</button>
@@ -2001,7 +2002,7 @@ ${SERVERS_CSS}
           <span id="th-model-text"></span>
           <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
         </button>
-        ${SERVER_BUTTON_HTML}
+        ${APP_BUTTON_HTML}
         <button type="button" class="menu-btn" id="thread-action-btn" onclick="openThreadActions()" aria-label="Thread actions" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></svg>
         </button>
@@ -2014,6 +2015,8 @@ ${SERVERS_CSS}
       </div></div>
     </nav>
   </section>
+
+  ${APP_VIEW_HTML}
 
   <section class="screen" id="screen-usage">
     <div class="ptr" id="ptr-usage">Pull down to refresh</div>
@@ -2064,7 +2067,6 @@ ${LIGHTBOX_HTML}
   </div>
 </div>
 
-${SERVER_SHEET_HTML}
 
 <div class="sheet-bg" id="thread-action-sheet" onclick="if(event.target===this)closeThreadActions()">
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="thread-action-title">
@@ -2226,7 +2228,7 @@ ${QUEUE_JS}
 ${NEW_THREAD_JS}
 ${RECENT_JS}
 ${SEARCH_JS}
-${SERVERS_JS}
+${APP_VIEW_JS}
 function esc(s) {
   return String(s || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 }
@@ -2615,13 +2617,17 @@ function providerCaption(provider) {
   return 'Terminal';
 }
 
+function closeKey(s) {
+  return s?.tmuxName || (s?.bgJob ? 'job:' + s.bgJob : '');
+}
+
 function renderActiveRow(s, idx) {
   const unread = isThreadUnread(s);
   const kids = (s.children || []).map((item, index) => ({ item, index })).filter(({ item }) => item.kind !== 'task');
-  const canClose = ['claude', 'codex', 'agy'].includes(s.provider) && Boolean(s.tmuxName);
-  const revealed = canClose && s.tmuxName === revealedClose;
-  const closing = canClose && s.tmuxName === closingRow;
-  const swipeAttributes = canClose ? ' data-close="' + esc(s.tmuxName) + '"' : '';
+  const canClose = ['claude', 'codex', 'agy'].includes(s.provider) && Boolean(closeKey(s));
+  const revealed = canClose && closeKey(s) === revealedClose;
+  const closing = canClose && closeKey(s) === closingRow;
+  const swipeAttributes = canClose ? ' data-close="' + esc(closeKey(s)) + '"' : '';
   const closeAction = canClose ? '<button type="button" class="row-swipe-action" data-close-idx="' + idx + '"' +
     (revealed ? '' : ' inert') + (closing ? ' disabled' : '') + '>' +
     (closing ? 'Closing …' : 'Close session') + '</button>' : '';
@@ -2701,7 +2707,7 @@ function renderActiveRow(s, idx) {
         '<div class="tb-row-top"><span class="tb-row-title">' + esc(rowTitle) + '</span>' + (s.working ? WORKING : '') + '</div>' +
         metaLineHtml +
         shipLines.join('') +
-      '</div>' + CHEV +
+      '</div>' + (rowAppHtml(s, idx) || CHEV) +
     '</div></div>';
 
   if (kids.length) {
@@ -2813,7 +2819,6 @@ function renderThreads() {
     }
   }
 
-  html += serversSectionHtml();
   html += recentSectionHtml(recentList);
   if (!activeList.length && !recentList.length) {
     html = '<div class="empty-msg">No threads yet.</div>';
@@ -2832,14 +2837,16 @@ threadsBody.addEventListener('click', (e) => {
   if (closeAction) {
     const wrapper = closeAction.closest('.row-swipe[data-revealed]');
     const item = threads[Number(closeAction.dataset.closeIdx)];
-    if (wrapper && item?.tmuxName === wrapper.dataset.close) void manageThread('close', item);
+    if (wrapper && item && closeKey(item) === wrapper.dataset.close) void manageThread('close', item);
     return;
   }
-  const serverRow = e.target.closest('[data-server]');
-  if (serverRow) {
-    const server = servers.find((item) => item.id === serverRow.dataset.server);
-    if (server) openServerSheet({ id: server.id }, serverTitle(server), server);
-    void refreshServerSheet();
+  const appButton = e.target.closest('button[data-app-idx]');
+  if (appButton) {
+    const item = threads[Number(appButton.dataset.appIdx)];
+    if (item) {
+      void openThread(item, [], { still: true });
+      openApp({ provider: item.provider, sessionId: item.id });
+    }
     return;
   }
   const btn = e.target.closest('[data-idx]');
@@ -2931,8 +2938,7 @@ async function fetchThreads(force = false) {
     const data = await r.json();
     if (rowSwipe) return;
     threads = data.threads || [];
-    servers = data.servers || [];
-    if (revealedClose && !threads.some((thread) => thread.tmuxName === revealedClose)) revealedClose = null;
+    if (revealedClose && !threads.some((thread) => closeKey(thread) === revealedClose)) revealedClose = null;
     renderThreads();
   } catch {}
 }
@@ -2999,10 +3005,10 @@ window.openThreadActions = () => {
   document.getElementById('thread-action-title').textContent = 'Thread actions';
   document.getElementById('thread-actions-menu').hidden = false;
   document.getElementById('close-thread-confirmation').hidden = true;
-  document.getElementById('thread-close').hidden = !openItem.tmuxName;
+  document.getElementById('thread-close').hidden = !closeKey(openItem);
   document.getElementById('thread-hide').hidden = Boolean(openItem.hidden);
   document.getElementById('thread-show').hidden = !openItem.hidden;
-  document.getElementById('thread-delete').hidden = !/^[a-f0-9-]{36}$/i.test(openItem.id) || Boolean(openItem.tmuxName);
+  document.getElementById('thread-delete').hidden = !/^[a-f0-9-]{36}$/i.test(openItem.id) || Boolean(closeKey(openItem));
   document.getElementById('thread-action-sheet').classList.add('open');
 };
 
@@ -3015,7 +3021,7 @@ function setThreadCloseError(id, message = '') {
 }
 
 window.showCloseThreadConfirmation = () => {
-  if (!openItem?.tmuxName || managingThread) return;
+  if (!closeKey(openItem) || managingThread) return;
   document.getElementById('thread-action-title').textContent = 'Close session?';
   document.getElementById('close-thread-name').textContent = openItem.title;
   setThreadCloseError('thread-sheet-close-error');
@@ -3030,14 +3036,14 @@ window.manageThread = async (action, item = openItem) => {
   const fromDetail = item === openItem;
   let confirmButton = null;
   if (closing) {
-    if (!item.tmuxName) return;
+    if (!closeKey(item)) return;
     setThreadCloseError('thread-list-close-error');
     setThreadCloseError('thread-sheet-close-error');
     if (fromDetail) {
       confirmButton = document.getElementById('confirm-close-thread');
       document.getElementById('cancel-close-thread').disabled = true;
     } else {
-      closingRow = item.tmuxName;
+      closingRow = closeKey(item);
       confirmButton = threadsBody.querySelector('.row-swipe[data-revealed] .row-swipe-action');
     }
     if (confirmButton) {
@@ -3218,9 +3224,7 @@ async function openThread(item, parents = [], { unseen = 0, restore = null, stil
   document.getElementById('thread-main-btn').hidden = !parent;
   document.getElementById('th-title').textContent = item.title;
   document.getElementById('thread-action-btn').hidden = Boolean(parent) || !['claude', 'codex', 'agy'].includes(item.provider);
-  document.getElementById('thread-server-btn').hidden = true;
-  document.getElementById('thread-server-btn').classList.remove('serving');
-  void updateServerButton(item);
+  void updateAppButton(item);
   updateThreadModelHeader(item);
   const logoEl = document.getElementById('th-logo');
   if (LOGOS[item.provider]) {
@@ -4667,7 +4671,7 @@ async function deliverDictation(session, text) {
   const combinedText = [draftBefore.trim(), text.trim()].filter(Boolean).join(' ');
   const payload = [combinedText, attachmentLines].filter(Boolean).join('\\n\\n');
   try {
-    await sendThreadMessage(session.thread, payload);
+    await sendThreadMessage(session.thread, payload, withAppPage(payload));
     if (openItem === session.thread) {
       if (promptEl.value === draftBefore) {
         promptEl.value = '';
@@ -4684,6 +4688,7 @@ async function deliverDictation(session, text) {
     appendDictatedText(text);
     session.phase = 'drafted';
     session.message = 'Could not confirm delivery.';
+    if (shownApp) openAppChat();
     renderVoice();
   }
 }
@@ -5143,12 +5148,13 @@ window.sendPrompt = async () => {
   promptEl.value = '';
   promptEl.style.height = 'auto';
   try {
-    await sendThreadMessage(item, text);
+    await sendThreadMessage(item, text, withAppPage(text));
   } catch (err) {
     if (openItem === item) {
       promptEl.value = [text, promptEl.value].filter(Boolean).join('\\n\\n');
       autoSizePrompt();
     }
+    if (shownApp) openAppChat();
     alert(err.message || 'Could not send message.');
   }
 };
@@ -5656,6 +5662,7 @@ async function openNotificationThread(href) {
 
 if (new URLSearchParams(location.search).has('open')) openNotificationThread(location.href);
 else fetchThreads();
+void reopenAppFromAddress();
 fetchUsage(false);
 setInterval(() => { if (!openItem && tab === 'threads' && !document.hidden) fetchThreads(false); }, 3000);
 </script>

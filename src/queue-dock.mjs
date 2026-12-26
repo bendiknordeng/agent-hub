@@ -34,7 +34,7 @@ const QUEUE_ICONS = {
   send: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg>',
   remove: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg>',
 };
-const ATTACHED = /^See (?:image|attachment \((.+?)\)): .+$/;
+const ATTACHED = /^(?:See (?:image|attachment \((.+?)\))|Page on my screen): .+$/;
 let outbox = { rev: 0, paused: false, items: [] };
 let outboxWrites = 0;
 let queueEdit = null;
@@ -53,9 +53,15 @@ function splitAttachments(text) {
   };
 }
 
+function attachedName(line) {
+  if (line.startsWith('Page on my screen: ')) return line.replace(/^.*https?:\/\/[^/]+/, '').split(/[?#]/)[0] || '/';
+  return line.match(ATTACHED)[1] || 'Image';
+}
+
 function queueLabel(text) {
   const { body, files } = splitAttachments(text);
-  return { body: body || files.map((line) => line.match(ATTACHED)[1] || 'Image').join(', '), note: body ? files.map((line) => line.match(ATTACHED)[1] || 'Image').join(', ') : '' };
+  const names = files.map(attachedName).join(', ');
+  return { body: body || names, note: body ? names : '' };
 }
 
 // An answer older than what is on screen, or one that arrives mid-change, would make the list jump back.
@@ -314,7 +320,8 @@ let sendChain = Promise.resolve();
 let localId = 0;
 
 // Shown the moment you press send. Messages go to the hub one after another, in the order they were written.
-function sendThreadMessage(item, text) {
+// The complete text may arrive later, such as when a picture of the page is on its way.
+function sendThreadMessage(item, text, complete = text) {
   const here = openItem === item;
   const queued = here && willQueue();
   const echo = { text, state: 'sending' };
@@ -329,11 +336,14 @@ function sendThreadMessage(item, text) {
   const run = sendChain.then(async () => {
     let result = {};
     try {
+      const fullText = await complete;
+      echo.text = fullText;
+      local.text = fullText;
       if (item.draft) await startDraft(item);
       const response = await fetch('/api/threads/send', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ...threadRef(item), text, enter: true, busy: queued }),
+        body: JSON.stringify({ ...threadRef(item), text: fullText, enter: true, busy: queued }),
       });
       result = await response.json().catch(() => ({}));
       if (!response.ok || !result.ok) throw new Error(result.error || 'Could not send message.');

@@ -8,9 +8,9 @@ import { threadGit } from "./enrichment.mjs";
 import { HOME, NODE_BIN, TAILSCALE_BIN, dataPath, expandHome } from "./paths.mjs";
 import { listeningPorts, processFamily, processTable, servesPages, workingDirectories } from "./server-processes.mjs";
 
-// Dev servers for the phone. Each one has its own runner process, so a restart of Agent Hub leaves it running.
+// The web app a thread works on, on a private address. Each one has its own runner process, so a restart of Agent Hub leaves it running.
 const DIR = dataPath("servers");
-const RUNNER = fileURLToPath(new URL("./phone-server-runner.mjs", import.meta.url));
+const RUNNER = fileURLToPath(new URL("./app-runner.mjs", import.meta.url));
 const CONFIG = path.join(HOME, ".config", "agent-hub", "servers.json");
 const FIRST_PORT = 8445;
 const LAST_PORT = 8460;
@@ -44,20 +44,20 @@ export async function tailscale(...args) {
 }
 
 async function servedPorts() {
-  const { Web = {} } = JSON.parse((await tailscale("serve", "status", "--json")) || "{}");
-  return new Map(Object.entries(Web).map(([address, site]) => [Number(address.split(":").at(-1)), site.Handlers?.["/"]?.Proxy || ""]));
+  const { TCP = {} } = JSON.parse((await tailscale("serve", "status", "--json")) || "{}");
+  return new Map(Object.entries(TCP).map(([port, target]) => [Number(port), target.TCPForward || ""]));
 }
 
 /** Takes the address off Tailscale, unless something else has taken it over since. */
 export async function closeAddress(server) {
   if (!server.proxyPort) return;
   const target = (await servedPorts()).get(server.publicPort);
-  if (target?.endsWith(`:${server.proxyPort}`)) await tailscale("serve", `--https=${server.publicPort}`, "off");
+  if (target?.endsWith(`:${server.proxyPort}`)) await tailscale("serve", `--tcp=${server.publicPort}`, "off");
 }
 
 function isRunnerAlive(server, table) {
   const command = table.get(server.runnerPid)?.command || "";
-  return command.includes("phone-server-runner") && command.includes(server.id);
+  return command.includes("app-runner") && command.includes(server.id);
 }
 
 function lastLogLines(id, count) {
@@ -112,6 +112,7 @@ async function scan(threads) {
     servers.push({ ...server, memoryMb: Math.round(memoryKb / 1024) });
   }
   const repos = new Set(threads.map((thread) => threadGit(thread)?.commonGitDir).filter(Boolean));
+  for (const server of servers) if (server.attachedPid) managed.add(server.attachedPid);
   const taken = new Set(servers.filter((server) => server.status !== "failed").map((server) => server.root));
   const onMac = (await scanMac(table, repos, managed)).filter((server) => !taken.has(server.root));
   const replaced = new Set(onMac.map((server) => server.root));
@@ -144,17 +145,17 @@ export async function listServers(threads, { fresh = false } = {}) {
   return scanning;
 }
 
-/** The latest known servers. Starts a new look in the background instead of keeping the thread list waiting. */
-export function knownServers(threads) {
-  listServers(threads).catch((err) => console.error(`[${new Date().toISOString()}] could not list servers: ${err.message}`));
-  return latestServers().map(publicView);
+export function publicView(server) {
+  const { id, status, url, error, localPort } = server;
+  const logLines = { starting: 1, failed: 8 }[status] || 0;
+  return { id, status, url, error, localPort, log: logLines ? lastLogLines(id, logLines) : [] };
 }
 
-export function publicView(server) {
-  const { id, name, branch, status, url, localPort, memoryMb, startedAtMs, error } = server;
-  const logLines = { starting: 1, failed: 8 }[status] || 0;
-  const log = logLines ? lastLogLines(id, logLines) : [];
-  return { id, name, branch, status, url, localPort, memoryMb, startedAtMs, error, log };
+/** Marks the threads whose app is up. Looks again in the background instead of keeping the thread list waiting. */
+export function markApps(threads) {
+  listServers(threads).catch((err) => console.error(`[${new Date().toISOString()}] could not list servers: ${err.message}`));
+  const up = new Map(latestServers().filter((server) => ["running", "mac"].includes(server.status)).map((server) => [server.root, server.id]));
+  for (const thread of threads) if (thread.status === "active") thread.appId = up.get(threadGit(thread)?.root) || null;
 }
 
 function projectCommand(git) {
@@ -162,7 +163,7 @@ function projectCommand(git) {
   if (fs.existsSync(CONFIG)) {
     const { projects = [] } = JSON.parse(fs.readFileSync(CONFIG, "utf8"));
     const project = projects.find((item) => path.resolve(expandHome(item.path)) === mainCheckout);
-    if (project) return { command: expandHome(project.command), keepHost: project.keepHost === true, process: project.process || null };
+    if (project) return { command: expandHome(project.command), setup: project.setup || null, process: project.process || null };
   }
   try {
     const { scripts = {} } = JSON.parse(fs.readFileSync(path.join(git.root, "package.json"), "utf8"));
@@ -172,18 +173,19 @@ function projectCommand(git) {
   }
   const managers = [["pnpm-lock.yaml", "pnpm"], ["yarn.lock", "yarn"], ["bun.lock", "bun"], ["bun.lockb", "bun"]];
   const manager = managers.find(([file]) => fs.existsSync(path.join(git.root, file)))?.[1] || "npm";
-  return { command: `${manager} run dev`, keepHost: false };
+  return { command: `${manager} run dev` };
 }
 
-export function serverFor(thread, servers) {
+export async function findApp(thread, threads) {
   const git = threadGit(thread);
-  if (!git) return { available: false, server: null };
-  const server = servers.find((item) => item.root === git.root);
-  return {
-    available: Boolean(server || projectCommand(git)),
-    project: git.isLinkedWorktree ? git.worktreeName : git.repoName,
-    server: server ? publicView(server) : null,
-  };
+  if (!git) return { available: false, app: null };
+  const server = (await listServers(threads)).find((item) => item.root === git.root);
+  return { available: Boolean(server || projectCommand(git)), app: server ? publicView(server) : null };
+}
+
+export async function appThread(id, threads) {
+  const server = (await listServers(threads)).find((item) => item.id === id);
+  return server ? { rawCwd: server.root } : null;
 }
 
 async function freePublicPort() {
@@ -193,18 +195,18 @@ async function freePublicPort() {
     if (server && server.status !== "failed") used.set(server.publicPort, "");
   }
   for (let port = FIRST_PORT; port <= LAST_PORT; port += 1) if (!used.has(port)) return port;
-  throw new Error("All phone addresses are in use. Stop a server first.");
+  throw new Error("All private addresses are in use. Unused apps close by themselves after 30 minutes.");
 }
 
 let starting = Promise.resolve();
 
-/** Starts the project's dev server with a private address. A server that only runs on the Mac is replaced. */
-export function startServer(thread, threads) {
+/** Puts the app on a private address, and starts its dev server unless one is running already. */
+export function openApp(thread, threads) {
   const next = starting.then(async () => {
     const git = threadGit(thread);
     const project = git && projectCommand(git);
-    if (!project) throw new Error("This folder has no dev server to start.");
-    const current = (await listServers(threads, { fresh: true })).find((item) => item.root === git.root);
+    const current = git && (await listServers(threads, { fresh: true })).find((item) => item.root === git.root);
+    if (!project && !current) throw new Error("This folder has no web app to open.");
     if (current && ["starting", "running"].includes(current.status)) return current;
     const { Self } = JSON.parse(await tailscale("status", "--json"));
     const host = Self?.DNSName?.replace(/\.$/, "");
@@ -215,11 +217,13 @@ export function startServer(thread, threads) {
       id,
       root: git.root,
       ...project,
+      project: git.commonGitDir,
       status: "starting",
       publicPort,
       url: `https://${host}:${publicPort}`,
+      hubUrl: `https://${host}`,
       startedAtMs: Date.now(),
-      replacesPid: current?.status === "mac" ? current.pid : null,
+      ...(current?.status === "mac" ? { attachedPid: current.pid, localPort: current.localPort } : {}),
     };
     fs.rmSync(logFile(id), { force: true });
     writeServer(server);
@@ -230,17 +234,4 @@ export function startServer(thread, threads) {
   });
   starting = next.catch(() => {});
   return next;
-}
-
-export async function stopServer(id, threads) {
-  if (!/^[0-9a-f]{12}$/.test(id)) throw new Error("Unknown server.");
-  const server = (await listServers(threads, { fresh: true })).find((item) => item.id === id);
-  if (!server) return;
-  if (server.status === "failed") fs.rmSync(stateFile(id), { force: true });
-  else {
-    const pid = server.status === "mac" ? server.pid : server.runnerPid;
-    if (!pid) throw new Error("The server is still being set up. Try again in a moment.");
-    process.kill(pid, "SIGTERM");
-  }
-  snapshot.at = 0;
 }

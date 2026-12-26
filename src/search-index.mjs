@@ -3,10 +3,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { delegatedSessionIds } from "./discovery.mjs";
+import { delegatedSessionIds, unwrapPasted } from "./discovery.mjs";
 import { DEFAULT_CWD, HOME, dataPath, ensureDataDir } from "./paths.mjs";
 
-const VERSION = 1;
+const VERSION = 2;
 const CLAUDE_PROJECTS = path.join(HOME, ".claude/projects");
 const CODEX_STATE = path.join(HOME, ".codex/state_5.sqlite");
 const CODEX_HISTORY = path.join(HOME, ".codex/thread_history_1.sqlite");
@@ -90,7 +90,7 @@ function clear(row) {
 function addMessage(row, role, raw) {
   let text = String(raw || "");
   if (role === "user") {
-    text = text.replace(INJECTED, "").trim();
+    text = unwrapPasted(text).replace(INJECTED, "").trim();
     if (NOT_WRITTEN_BY_USER.test(text)) return;
     if (text && !row.first_prompt && !text.startsWith("/")) row.first_prompt = text.slice(0, 400);
   }

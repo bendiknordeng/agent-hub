@@ -1,16 +1,22 @@
-// Runs one dev server for the phone: starts it, puts a private address in front, and stops it when nobody uses it.
-import { spawn } from "node:child_process";
+// Puts one web app on a private address, starts its dev server when needed, and closes it again when nobody uses it.
+import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
-import { DEV_SERVER, closeAddress, logFile, readServer, tailscale, writeServer } from "./phone-servers.mjs";
+import { PassThrough } from "node:stream";
+import { promisify } from "node:util";
+import { dataPath } from "./paths.mjs";
+import { DEV_SERVER, closeAddress, logFile, readServer, tailscale, writeServer } from "./apps.mjs";
+import { openDoor, writeHeaders } from "./app-door.mjs";
+import { addPageScript, isStylesheet, servePageScript, useHubEdges, wantsPageScript } from "./app-page.mjs";
+import { answerHeaders, backToHub, forwardHeaders, isSignInAway, markStylesheet, returnsFromSignIn, signInPage } from "./app-proxy.mjs";
 import { clientsOf, listeningPorts, processFamily, processTable, servesPages } from "./server-processes.mjs";
 
 const IDLE_STOP_MS = 30 * 60_000;
 const START_LIMIT_MS = 10 * 60_000;
 const HELPER_WAIT_MS = 20_000;
 const STOP_GRACE_MS = 20_000;
-const REPLACE_LIMIT_MS = 30_000;
+const CHECK_MS = 5000;
 const RETRY_CODES = new Set(["ECONNREFUSED", "ECONNRESET", "EPIPE"]);
 const MAX_RETRIES = 20;
 
@@ -23,7 +29,6 @@ const save = (change) => {
   writeServer(server);
 };
 
-let owner = "";
 let command = null;
 let stopping = false;
 let lastUsedMs = Date.now();
@@ -34,53 +39,60 @@ const agent = new http.Agent({ keepAlive: true, maxSockets: 32 });
 const STARTING_PAGE = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="3">
 <title>Starting</title><body style="margin:0;height:100vh;display:grid;place-items:center;background:#000;color:#a1a1aa;font:16px -apple-system,sans-serif">Starting the server …</body>`;
 
-const isOwner = (req) => Boolean(owner) && String(req.headers["tailscale-user-login"] || "").toLowerCase() === owner;
-
-function forwardedHeaders(req) {
-  const headers = { ...req.headers };
-  // Cookies are shared between ports, so the key to Agent Hub would otherwise reach every dev server.
-  const cookies = String(headers.cookie || "").split(/;\s*/).filter((item) => item && !item.startsWith("hub_token="));
-  if (cookies.length) headers.cookie = cookies.join("; ");
-  else delete headers.cookie;
-  if (!server.keepHost) {
-    const publicOrigin = headers.origin === server.url;
-    headers.host = `localhost:${server.localPort}`;
-    if (publicOrigin) headers.origin = `http://localhost:${server.localPort}`;
-  }
-  return headers;
-}
-
 function forward(req, res, attempt = 0) {
   const upstream = http.request(
-    { host: "localhost", port: server.localPort, agent, method: req.method, path: req.url, headers: forwardedHeaders(req) },
+    { host: "localhost", port: server.localPort, agent, method: req.method, path: req.url, headers: forwardHeaders(req, server) },
     (answer) => {
-      res.writeHead(answer.statusCode, answer.rawHeaders);
+      const headers = answerHeaders(answer.rawHeaders, server);
+      if (isSignInAway(req, answer, server)) {
+        answer.resume();
+        return signInPage(res, headers, server);
+      }
+      if (returnsFromSignIn(req, answer)) {
+        answer.resume();
+        return backToHub(res, headers, server);
+      }
+      if (wantsPageScript(req, answer)) {
+        writeHeaders(res, answer.statusCode, headers.filter(([name]) => name.toLowerCase() !== "content-length"));
+        answer.pipe(addPageScript()).pipe(res);
+        return;
+      }
+      if (isStylesheet(req) && !answer.headers["content-encoding"]) {
+        const marked = markStylesheet(headers);
+        if (answer.statusCode !== 200) writeHeaders(res, answer.statusCode, marked);
+        else writeHeaders(res, 200, marked.filter(([name]) => name.toLowerCase() !== "content-length"));
+        answer.pipe(answer.statusCode === 200 ? useHubEdges() : new PassThrough()).pipe(res);
+        return;
+      }
+      writeHeaders(res, answer.statusCode, headers);
       answer.pipe(res);
     },
   );
   upstream.on("error", (error) => {
-    if (res.headersSent) return res.destroy();
+    if (res.headersSent) return res.stream ? res.stream.close() : res.destroy();
     if (req.method === "GET" && RETRY_CODES.has(error.code) && attempt < MAX_RETRIES && !res.destroyed) {
       return setTimeout(() => forward(req, res, attempt + 1), 250);
     }
     res.writeHead(502, { "content-type": "text/plain" }).end("The dev server does not answer.");
   });
+  let finished = false;
+  res.on("finish", () => (finished = true));
   res.on("close", () => {
-    if (!res.writableFinished) upstream.destroy();
+    if (!finished) upstream.destroy();
   });
   if (req.method === "GET" || req.method === "HEAD") upstream.end();
   else req.pipe(upstream);
 }
 
-const proxy = http.createServer((req, res) => {
-  if (!isOwner(req)) return res.writeHead(403, { "content-type": "text/plain" }).end("This address is private.");
+function answerRequest(req, res) {
   lastUsedMs = Date.now();
+  if (servePageScript(req, res, server)) return;
   if (server.status !== "running") return res.writeHead(503, { "content-type": "text/html; charset=utf-8" }).end(STARTING_PAGE);
   forward(req, res);
-});
-proxy.keepAliveTimeout = 120_000;
-proxy.on("upgrade", (req, socket, head) => {
-  if (!isOwner(req) || server.status !== "running") return socket.destroy();
+}
+
+function connectSocket(req, socket, head) {
+  if (server.status !== "running") return socket.destroy();
   openSockets += 1;
   socket.on("close", () => {
     openSockets -= 1;
@@ -88,7 +100,7 @@ proxy.on("upgrade", (req, socket, head) => {
   });
   const upstream = net.connect(server.localPort, "localhost", () => {
     const lines = [`${req.method} ${req.url} HTTP/1.1`];
-    for (const [name, value] of Object.entries(forwardedHeaders(req))) lines.push(`${name}: ${value}`);
+    for (const [name, value] of Object.entries(forwardHeaders(req, server))) lines.push(`${name}: ${value}`);
     upstream.write(`${lines.join("\r\n")}\r\n\r\n`);
     upstream.write(head);
     upstream.pipe(socket);
@@ -98,7 +110,7 @@ proxy.on("upgrade", (req, socket, head) => {
   upstream.on("close", () => socket.destroy());
   socket.on("error", () => upstream.destroy());
   socket.on("close", () => upstream.destroy());
-});
+}
 
 function signal(pids, name) {
   for (const pid of pids) {
@@ -136,19 +148,19 @@ async function finish({ error = null } = {}) {
   process.exit(0);
 }
 
-async function replaceMacServer() {
-  const pid = server.replacesPid;
-  if (!pid) return;
-  const parent = (await processTable()).get(pid)?.ppid;
-  signal([pid], "SIGTERM");
-  // The script that started it cleans up after it, and refuses a new server until it is done.
-  const deadline = Date.now() + REPLACE_LIMIT_MS;
-  while (Date.now() < deadline) {
-    const table = await processTable();
-    const parentRuns = parent > 1 && /\bdev\b/.test(table.get(parent)?.command || "") && !/claude|codex|agy|tmux/.test(table.get(parent).command);
-    if (!table.has(pid) && !parentRuns) return;
-    await pause(500);
-  }
+/** Runs a project's setup command once per address, for example to allow sign-in from it. */
+async function setUpAddress() {
+  if (!server.setup) return;
+  const file = dataPath("app-setup.json");
+  const key = `${server.project} ${server.url} ${server.setup}`;
+  const done = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : [];
+  if (done.includes(key)) return;
+  await promisify(execFile)("/bin/zsh", ["-lic", server.setup], {
+    cwd: server.root,
+    timeout: 300_000,
+    env: { ...process.env, AGENT_HUB_PUBLIC_URL: server.url },
+  });
+  fs.writeFileSync(file, JSON.stringify([...done, key], null, 2), { mode: 0o600 });
 }
 
 let helperSeenMs = 0;
@@ -170,19 +182,33 @@ async function findPage() {
 }
 
 async function isUsedOnMac() {
-  const family = processFamily(await processTable(), command.pid);
+  const family = processFamily(await processTable(), command?.pid ?? server.attachedPid);
   return [...(await clientsOf(server.localPort))].some((pid) => pid !== process.pid && !family.has(pid));
 }
 
 async function main() {
   const { Self, User } = JSON.parse(await tailscale("status", "--json"));
-  owner = String(User?.[Self?.UserID]?.LoginName || "").toLowerCase();
+  const owner = String(User?.[Self?.UserID]?.LoginName || "").toLowerCase();
   if (!owner) throw new Error("Tailscale is not signed in on the Mac.");
-  await new Promise((resolve) => proxy.listen({ port: 0, host: "127.0.0.1", backlog: 1024 }, resolve));
-  save({ runnerPid: process.pid, proxyPort: proxy.address().port });
-  await replaceMacServer();
-  await tailscale("serve", "--bg", `--https=${server.publicPort}`, `http://127.0.0.1:${server.proxyPort}`);
+  save({ runnerPid: process.pid });
+  await setUpAddress();
+  const { hostname: host } = new URL(server.url);
+  save({ proxyPort: await openDoor({ host, publicPort: server.publicPort, owner, onRequest: answerRequest, onUpgrade: connectSocket }) });
 
+  if (!server.attachedPid) await startCommand();
+  if (stopping) return;
+  save({ status: "running" });
+  lastUsedMs = Date.now();
+  while (!stopping) {
+    await pause(CHECK_MS);
+    if (server.attachedPid && !(await processTable()).has(server.attachedPid)) return finish();
+    if (Date.now() - lastUsedMs < IDLE_STOP_MS) continue;
+    if (openSockets > 0 || (await isUsedOnMac())) lastUsedMs = Date.now();
+    else return finish();
+  }
+}
+
+async function startCommand() {
   const log = fs.openSync(logFile(server.id), "w", 0o600);
   command = spawn("/bin/zsh", ["-lic", server.command], {
     cwd: server.root,
@@ -191,21 +217,15 @@ async function main() {
     env: { ...process.env, AGENT_HUB_PUBLIC_URL: server.url },
   });
   command.on("error", (err) => void finish({ error: err.message }));
-  command.on("exit", () => void finish({ error: server.status === "running" ? "The server stopped." : "The server did not start." }));
+  command.on("exit", () => void finish({ error: server.status === "running" ? "The app stopped." : "The app did not start." }));
   save({ commandPid: command.pid });
 
   const deadline = Date.now() + START_LIMIT_MS;
-  while (!stopping && server.status === "starting") {
-    const localPort = await findPage();
-    if (localPort) save({ status: "running", localPort, readyAtMs: Date.now() });
-    else if (Date.now() > deadline) return finish({ error: "The server did not open a page within 10 minutes." });
-    else await pause(1500);
-  }
-  lastUsedMs = Date.now();
   while (!stopping) {
-    await pause(60_000);
-    if (openSockets > 0 || (await isUsedOnMac())) lastUsedMs = Date.now();
-    if (Date.now() - lastUsedMs > IDLE_STOP_MS) return finish();
+    const localPort = await findPage();
+    if (localPort) return save({ localPort });
+    if (Date.now() > deadline) return finish({ error: "The app did not open a page within 10 minutes." });
+    await pause(1500);
   }
 }
 

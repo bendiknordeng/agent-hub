@@ -1,6 +1,6 @@
 // Movement for the whole app: screens, sheets, lists and messages. String.raw keeps the browser code free of double escaping.
 // The chat at rest: nothing written, attached or being written. The bottom is then laid out for a right thumb.
-const REST = '#screen-thread:not(.composing):not(:has(#attach-preview.show)):not(:has(#thread-dock[style*="none"])):has(#prompt:placeholder-shown)';
+const REST = '#screen-thread:not(.over-app):not(.composing):not(:has(#attach-preview.show)):not(:has(#thread-dock[style*="none"])):has(#prompt:placeholder-shown)';
 
 export const MOTION_CSS = String.raw`
 :root { --ease: cubic-bezier(0.32, 0.72, 0, 1); }
@@ -302,7 +302,7 @@ window.goToMainThread = () => {
 
   el.addEventListener('touchstart', (e) => {
     swipe = null;
-    if (!openItem || navAnimation || e.touches.length !== 1) return;
+    if (!openItem || shownApp || navAnimation || e.touches.length !== 1) return;
     const edge = e.touches[0].clientX <= 34;
     if (!edge && takenByContent(e.target)) return;
     swipe = { edge, x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now(), dx: 0, active: false };

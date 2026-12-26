@@ -30,6 +30,7 @@ import {
   AGY_BIN,
   ASSETS_DIR,
   CAFFEINATE_BIN,
+  CLAUDE_BIN,
   CODEX_BIN,
   DATA_DIR,
   DELEGATED_RUNS_DIR,
@@ -46,7 +47,7 @@ import {
   subscriptionCount,
 } from "./push.mjs";
 import { recordOpenSessions } from "./open-sessions.mjs";
-import { knownServers, listServers, publicView, serverFor, startServer, stopServer } from "./phone-servers.mjs";
+import { appThread, findApp, markApps, openApp, publicView } from "./apps.mjs";
 import { lastMacInputMs } from "./presence.mjs";
 import { refreshSearchIndex, searchThreads } from "./search.mjs";
 import { liveHolders } from "./sessions.mjs";
@@ -83,13 +84,36 @@ const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const AGENT_PROVIDERS = new Set(["claude", "codex", "agy"]);
 const runAgentCommand = promisify(execFile);
 
+/** Hidden thread keys, each with the time it was hidden. */
 function readHiddenThreads() {
   try {
-    return new Set(JSON.parse(fs.readFileSync(HIDDEN_PATH, "utf8")));
+    const saved = JSON.parse(fs.readFileSync(HIDDEN_PATH, "utf8"));
+    // Older files list only the keys.
+    if (Array.isArray(saved)) return new Map(saved.map((key) => [key, fs.statSync(HIDDEN_PATH).mtimeMs]));
+    return new Map(Object.entries(saved));
   } catch (err) {
     if (err.code !== "ENOENT") throw err;
-    return new Set();
+    return new Map();
   }
+}
+
+function writeHiddenThreads(hidden) {
+  ensureDataDir();
+  const temp = `${HIDDEN_PATH}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, JSON.stringify(Object.fromEntries(hidden)), { mode: 0o600 });
+  fs.renameSync(temp, HIDDEN_PATH);
+}
+
+/** A hidden thread returns to the list when it is started again. */
+function showRestartedThreads(threads, hidden, tmuxByName) {
+  let changed = false;
+  for (const thread of threads) {
+    const startedMs = tmuxByName.get(thread.tmuxName)?.createdMs || 0;
+    for (const key of threadKeys(thread)) {
+      if (startedMs > hidden.get(key)) changed = hidden.delete(key);
+    }
+  }
+  if (changed) writeHiddenThreads(hidden);
 }
 
 function threadKeys(thread) {
@@ -116,22 +140,29 @@ async function changeThread({ action, provider, sessionId, tmuxName, confirmed }
   if (action === "hide" || action === "show") {
     const hidden = readHiddenThreads();
     for (const key of threadKeys(thread)) {
-      if (action === "hide") hidden.add(key);
+      if (action === "hide") hidden.set(key, Date.now());
       else hidden.delete(key);
     }
-    ensureDataDir();
-    const temp = `${HIDDEN_PATH}.${process.pid}.tmp`;
-    fs.writeFileSync(temp, JSON.stringify([...hidden]), { mode: 0o600 });
-    fs.renameSync(temp, HIDDEN_PATH);
+    writeHiddenThreads(hidden);
     return;
   }
   if (action === "close") {
-    if (!thread.tmuxName) throw new Error("This thread has no active tmux session in Agent Hub.");
-    const panes = listPanePids().get(thread.tmuxName) || [];
-    if (panes.length !== 1) {
-      throw new Error("Close this session from your terminal — it has multiple panes or windows.");
+    if (!thread.tmuxName && !thread.bgJob) throw new Error("This thread has no active session that Agent Hub can close.");
+    if (thread.tmuxName) {
+      const panes = listPanePids().get(thread.tmuxName) || [];
+      if (panes.length !== 1) {
+        throw new Error("Close this session from your terminal — it has multiple panes or windows.");
+      }
+      killSession(thread.tmuxName);
     }
-    killSession(thread.tmuxName);
+    // A Claude background session keeps running after its tmux window is gone.
+    if (thread.bgJob) {
+      try {
+        await runAgentCommand(CLAUDE_BIN, ["stop", thread.bgJob], { timeout: 20_000, cwd: DATA_DIR });
+      } catch (err) {
+        throw new Error(err.stderr?.trim().split("\n").at(-1) || "Claude could not stop this background session.");
+      }
+    }
     return;
   }
 
@@ -807,6 +838,7 @@ function buildUnifiedThreads({ force = false } = {}) {
   }
 
   const result = [...standalone, ...mac];
+  showRestartedThreads(result, hidden, tmuxByName);
   for (const thread of result) {
     thread.hidden = threadKeys(thread).some((key) => hidden.has(key));
     if (typeof thread.paneWorking === "boolean") {
@@ -1011,26 +1043,26 @@ const server = http.createServer(async (req, res) => {
         ...thread,
         children: thread.children?.filter((item) => item.kind !== "task") || [],
       }));
-      sendJson(res, 200, { threads, presets: listPresets(), servers: knownServers(threads) });
+      markApps(threads);
+      sendJson(res, 200, { threads, presets: listPresets() });
       return;
     }
 
-    if (req.method === "POST" && /^\/api\/servers\/(find|start|stop)$/.test(url.pathname)) {
-      // JSON only, so a page on another address cannot start or stop anything.
+    if (req.method === "POST" && (url.pathname === "/api/apps/find" || url.pathname === "/api/apps/open")) {
+      // JSON only, so a page on another address cannot start anything.
       if (req.headers["content-type"]?.split(";")[0] !== "application/json") {
-        return sendJson(res, 415, { error: "Server actions require JSON." });
+        return sendJson(res, 415, { error: "App actions require JSON." });
       }
       const body = await readBody(req);
       const threads = buildUnifiedThreads();
-      if (url.pathname === "/api/servers/stop") {
-        await stopServer(String(body.id || ""), threads);
-        return sendJson(res, 200, { ok: true });
+      const thread = body.id
+        ? await appThread(body.id, threads)
+        : threads.find((item) => item.provider === body.provider && item.id === body.sessionId);
+      if (url.pathname === "/api/apps/open") {
+        if (!thread) throw new Error("This app is no longer open. Open it from its thread.");
+        return sendJson(res, 200, { app: publicView(await openApp(thread, threads)) });
       }
-      const known = body.id ? (await listServers(threads)).find((item) => item.id === body.id) : null;
-      const thread = known ? { rawCwd: known.root } : threads.find((item) => item.provider === body.provider && item.id === body.sessionId);
-      if (!thread) return sendJson(res, 200, { available: false, server: null });
-      if (url.pathname === "/api/servers/start") return sendJson(res, 200, { server: publicView(await startServer(thread, threads)) });
-      return sendJson(res, 200, serverFor(thread, await listServers(threads)));
+      return sendJson(res, 200, thread ? await findApp(thread, threads) : { available: false, app: null });
     }
 
     if (req.method === "GET" && url.pathname === "/api/threads/search") {
