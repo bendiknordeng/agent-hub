@@ -4230,12 +4230,15 @@ function startAudioPipeline(session, stream) {
       const silent = context.createGain();
       silent.gain.value = 0;
       session.processor = processor;
-      session.pcmMode = true;
-      session.pcmChunks = [];
-      session.pcmSamples = 0;
-      session.batchStartedAtMs = Date.now();
-      session.lastSpeechAtMs = 0;
-      session.batchHasSpeech = false;
+      session.micConnectedAtMs = Date.now();
+      if (!session.pcmMode) {
+        session.pcmMode = true;
+        session.pcmChunks = [];
+        session.pcmSamples = 0;
+        session.batchStartedAtMs = Date.now();
+        session.lastSpeechAtMs = 0;
+        session.batchHasSpeech = false;
+      }
 
       processor.onaudioprocess = (event) => {
         if (voice !== session || session.phase !== 'recording') return;
@@ -4250,6 +4253,7 @@ function startAudioPipeline(session, stream) {
         }
         const rms = Math.sqrt(energy / input.length);
         const now = Date.now();
+        if (peak > 0) session.lastSignalAtMs = now;
         if (rms > 0.004 || peak > 0.015) {
           session.lastSpeechAtMs = now;
           session.batchHasSpeech = true;
@@ -4328,7 +4332,7 @@ function flushPcmBatch(session, isFinal) {
   session.batchStartedAtMs = Date.now();
   session.batchHasSpeech = false;
 
-  if (totalSamples < minSamples) return;
+  if (totalSamples < minSamples || !session.lastSignalAtMs) return;
 
   const wavBlob = encodeWavFromInt16(chunks, totalSamples, 16000);
   session.pendingBatches = (session.pendingBatches || 0) + 1;
@@ -4431,6 +4435,7 @@ function renderVoice() {
       if (savedWords > 0) detail = savedWords + ' words transcribed';
     }
   }
+  if (recording && voice.micSilent) title = 'Preparing microphone …';
   if (phase === 'transcribing') {
     title = 'Transcribing …';
     if (voice.action === 'send') detail = 'Will send once ready';
@@ -4560,7 +4565,89 @@ function stopVoiceCapture(session) {
   stopWaveAnim();
   stopKeepAwake();
   if (session.stream) holdMic(session.stream);
+  if (session.stream && micIsSilent(session)) releaseMic();
   session.stream = null;
+}
+
+// iOS sometimes hands out a microphone that is open but only delivers zeros. A working microphone always has some noise.
+// Bluetooth headsets also deliver zeros while they connect, so give them time.
+const SILENT_MIC_MS = 1500;
+
+function micIsSilent(session) {
+  if (!session.pcmMode) return false;
+  return Date.now() - Math.max(session.lastSignalAtMs || 0, session.micConnectedAtMs || 0) >= SILENT_MIC_MS;
+}
+
+function reportSilentMic(session, step) {
+  const track = session.stream?.getAudioTracks()[0];
+  fetch('/api/transcribe/silent-mic', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      step,
+      context: audioCtx?.state,
+      track: track?.readyState,
+      muted: track?.muted,
+      reused: session.micReused,
+      heardBefore: Boolean(session.lastSignalAtMs),
+      overApp: Boolean(shownApp),
+    }),
+  }).catch(() => {});
+}
+
+function watchMicTrack(session, stream) {
+  for (const track of stream.getAudioTracks()) {
+    track.addEventListener('ended', () => {
+      if (voice !== session || session.phase !== 'recording' || session.stream !== stream) return;
+      preserveInterruptedRecording(session);
+    });
+  }
+}
+
+// First connect the same microphone again, then open a new one, then tell the user.
+async function checkMicSignal(session) {
+  if (voice !== session || session.phase !== 'recording' || !session.pcmMode) return;
+  if (session.openingNewMic || document.visibilityState !== 'visible') return;
+  if (!micIsSilent(session)) {
+    if (session.micSilent && session.lastSignalAtMs > session.micConnectedAtMs) {
+      reportSilentMic(session, 'recovered after ' + session.micRetries);
+      session.micSilent = false;
+      session.micRetries = 0;
+      renderVoice();
+    }
+    return;
+  }
+  session.micSilent = true;
+  session.micRetries = (session.micRetries || 0) + 1;
+  reportSilentMic(session, 'silent ' + session.micRetries);
+  renderVoice();
+  if (session.micRetries === 1) {
+    startAudioPipeline(session, session.stream);
+    return;
+  }
+  if (session.micRetries === 2) {
+    session.openingNewMic = true;
+    for (const track of session.stream?.getTracks() || []) track.stop();
+    session.stream = null;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (voice !== session || session.phase !== 'recording') {
+        if (voice?.stream || heldMic) for (const track of stream.getTracks()) track.stop();
+        else holdMic(stream);
+        return;
+      }
+      session.stream = stream;
+      session.micReused = false;
+      watchMicTrack(session, stream);
+      if (startAudioPipeline(session, stream)) return;
+    } catch {
+    } finally {
+      session.openingNewMic = false;
+    }
+    if (voice !== session || session.phase !== 'recording') return;
+  }
+  if (session.lastSignalAtMs) preserveInterruptedRecording(session);
+  else showDictationError(session, 'The microphone gives no sound.');
 }
 
 function preserveInterruptedRecording(session) {
@@ -4612,6 +4699,7 @@ document.addEventListener('visibilitychange', () => {
       preserveInterruptedRecording(session);
       return;
     }
+    session.micConnectedAtMs = Date.now();
     startKeepAwake();
   } else if (session.phase === 'opening') {
     startKeepAwake();
@@ -4819,6 +4907,7 @@ function startVoiceClock(session) {
     const seconds = Math.max(0, Math.floor((Date.now() - start) / 1000));
     session.elapsedSeconds = seconds;
     timer.textContent = String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0');
+    void checkMicSignal(session);
   }, 250);
 }
 
@@ -4846,8 +4935,10 @@ async function beginDictation(mode) {
     return;
   }
   try {
+    const held = heldMic;
     const stream = await openMic();
     session.stream = stream;
+    session.micReused = stream === held;
     if (voice !== session) {
       holdMic(stream);
       session.stream = null;
@@ -4857,12 +4948,7 @@ async function beginDictation(mode) {
     startKeepAwake();
     const pcmStarted = startAudioPipeline(session, stream);
     if (pcmStarted) {
-      for (const track of stream.getAudioTracks()) {
-        track.addEventListener('ended', () => {
-          if (voice !== session || session.phase !== 'recording') return;
-          preserveInterruptedRecording(session);
-        });
-      }
+      watchMicTrack(session, stream);
       startVoiceClock(session);
       return;
     }

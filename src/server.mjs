@@ -1335,6 +1335,13 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "POST" && url.pathname === "/api/transcribe/silent-mic") {
+      const body = await readBody(req, 4096);
+      console.log(`[${new Date().toISOString()}] silent microphone: ${JSON.stringify(body).slice(0, 400)}`);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
     if (req.method === "POST" && url.pathname === "/api/transcribe") {
       const contentType = String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
       if (contentType.startsWith("audio/") || contentType === "application/octet-stream") {
