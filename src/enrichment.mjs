@@ -8,7 +8,8 @@ const GH_BIN = fs.existsSync("/opt/homebrew/bin/gh") ? "/opt/homebrew/bin/gh" : 
 const DEPOT_BIN = fs.existsSync("/opt/homebrew/bin/depot") ? "/opt/homebrew/bin/depot" : "depot";
 const GIT_BIN = fs.existsSync("/opt/homebrew/bin/git") ? "/opt/homebrew/bin/git" : "git";
 
-const ISSUE_KEY_RE = /\b([A-Za-z]{2,10})-(\d{1,6})\b/g;
+// Linear project codes look like "P-PRO-212"; the lookbehind keeps them from being read as issue PRO-212.
+const ISSUE_KEY_RE = /(?<!\b[Pp]-)\b([A-Za-z]{2,10})-(\d{1,6})\b/g;
 const IGNORED_KEY_PREFIXES = new Set([
   "GPT",
   "UTF",
